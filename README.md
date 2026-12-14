@@ -2,9 +2,13 @@
 
 Eine Wetterseite für Home Assistant, gebaut für ein Wall Panel (1280 × 1024, quer). Eine einzige Karte füllt die ganze Ansicht und beantwortet im Vorbeigehen: Regnet es, wann hört es auf oder fängt es an, wie kalt ist es, wie werden die nächsten Tage.
 
-![Vorschau mit Beispieldaten](docs/vorschau.png)
+![Vorschau mit Beispieldaten, hell](docs/vorschau.png)
+
+![Vorschau mit Beispieldaten, dunkel](docs/vorschau-dunkel.png)
 
 *Vorschau mit Beispieldaten; das Radarbild ist hier simuliert.*
+
+Seit 0.2.0 hat die Karte dasselbe Aussehen wie die Startseite (`ha-start2-card`): gleiche Farben, Schrift, Kartenecken und Überschriften, hell und dunkel. Sie ist fest auf 1280 × 1024 entworfen und skaliert sich als Ganzes auf die Fläche, die sie bekommt, ohne Rollbalken.
 
 ## Was die Karte zeigt
 
@@ -12,7 +16,10 @@ Eine Wetterseite für Home Assistant, gebaut für ein Wall Panel (1280 × 1024, 
 - **Regen in den nächsten 60 Minuten:** Balken in 5-Minuten-Schritten aus dem Radar des Deutschen Wetterdienstes.
 - **Radar:** Ausschnitt um den eigenen Standort, eine Stunde Rückblick und bis zu zwei Stunden Vorhersage, mit Schieber und Abspielknopf.
 - **Nächste 12 Stunden** und **nächste Tage** aus der Wetter-Entität.
-- **Kennzahlen:** Wind, Sonne, Regen der letzten 7 Tage, Luftdruck, Taupunkt.
+- **Nächste 12 Stunden:** Wettersymbol je Stunde, Temperaturkurve, Niederschlagsmenge und Regenwahrscheinlichkeit; Nachtstunden sind leicht abgesetzt.
+- **Nächste Tage:** Symbol, Regenmenge und -wahrscheinlichkeit, Temperaturspanne als farbiger Balken (blau kalt, gelb mild, orange warm).
+- **Kacheln:** Wind mit Kompass und Beaufort, Luftfeuchte mit Taupunkt, Luftdruck mit 3-Stunden-Tendenz, Sonne mit Tagbogen, UV-Index, Regen der letzten 7 Tage als Balken, dazu eigene Sensoren, Bewölkung und Sicht, solange Platz ist.
+- **Amtliche Warnungen** des DWD als farbiges Band ganz oben, nur wenn eine Warnung gilt.
 
 Fällt eine Quelle aus, zeigt das Feld einen ruhigen Ersatz: ohne Radar erscheinen die nächsten 3 Stunden aus der Stundenvorhersage, fehlende Kennzahlen entfallen.
 
@@ -36,9 +43,8 @@ icon: mdi:weather-partly-rainy
 cards:
   - type: custom:ha-weather-card
     entity: weather.forecast_home
-    feels_like: sensor.openweathermap_feels_like_temperature
-    dew_point: sensor.openweathermap_dew_point
-    rain_sensor: sensor.openweathermap_rain
+    theme: light
+    home_label: Vilich
     radar_km: 80
     places:
       - { name: Köln, lat: 50.9375, lon: 6.9603 }
@@ -50,15 +56,39 @@ cards:
       - points: [[50.565, 7.275], [50.578, 7.23], [50.645, 7.215], [50.675, 7.19], [50.735, 7.11], [50.775, 7.07], [50.826, 7.0], [50.885, 7.03], [50.938, 6.97], [51.02, 6.97], [51.1, 6.85]]
 ```
 
+## Sensoren
+
+Die Karte sucht die Sensoren der OpenWeatherMap-Integration (`sensor.openweathermap_…`) selbst: Temperatur, gefühlte Temperatur, Taupunkt, Luftfeuchte, Luftdruck, Wind, Böen, Windrichtung, UV-Index, Bewölkung, Sicht und Regen. Was fehlt, nimmt sie aus der Wetter-Entität; was es dort auch nicht gibt, entfällt. Ebenso findet sie einen Warnsensor der Integration „DWD Weather Warnings“ (bevorzugt den für aktuelle Warnungen).
+
+Jeder Wert lässt sich im YAML auf einen anderen Sensor legen, z. B. eine eigene Wetterstation, oder mit `false` abschalten:
+
+```yaml
+    temperature: sensor.garten_temperatur
+    humidity: sensor.garten_luftfeuchte
+    uv_index: false
+    sensors:
+      - entity: sensor.zisterne_fuellstand
+        name: Zisterne
+        icon: mdi:water-well
+      - entity: sensor.pollenflug_graeser
+        name: Gräserpollen
+```
+
+Unter `sensors` stehen beliebige weitere Sensoren als Kacheln. Es passen bis zu sechs Kacheln in die untere Reihe (`tiles`); die Reihenfolge ist Wind, Luftfeuchte, Luftdruck, Sonne, UV, 7 Tage Regen, dann die eigenen Sensoren, dann Bewölkung und Sicht.
+
 ## Einstellungen
 
 | Schlüssel | Pflicht | Bedeutung |
 |---|---|---|
 | `entity` | ja | Wetter-Entität (`weather.*`) für Zustand und Vorhersage |
-| `temperature` | nein | Sensor für die aktuelle Temperatur, sonst Wert der Wetter-Entität |
-| `feels_like` | nein | Sensor für die gefühlte Temperatur |
-| `dew_point` | nein | Sensor für den Taupunkt |
-| `rain_sensor` | nein | Regensensor in mm/h mit Langzeitstatistik, für „Regen 7 Tage“ |
+| `theme` | nein | `light`, `dark` oder `auto` (folgt Home Assistant), Standard `light` wie bei der Startseite |
+| `temperature`, `feels_like`, `dew_point`, `humidity`, `pressure`, `wind_speed`, `wind_gust`, `wind_bearing`, `uv_index`, `cloud_coverage`, `visibility` | nein | Sensor für diesen Wert, `false` schaltet ihn ab; ohne Angabe gefundener OpenWeatherMap-Sensor bzw. Wert der Wetter-Entität |
+| `rain_sensor` | nein | Regensensor in mm/h mit Langzeitstatistik, für „7 Tage Regen“ |
+| `warnings` | nein | Warnsensor der DWD-Integration, `false` schaltet das Warnband ab |
+| `sensors` | nein | Weitere Kacheln: Liste aus `entity`, optional `name`, `icon`, `unit`, `digits`, `note` |
+| `tiles` | nein | Anzahl der Kacheln unten, 1 bis 8, Standard 6 |
+| `auto_sensors` | nein | `false` schaltet die Suche nach OpenWeatherMap-Sensoren ab |
+| `sensor_prefix` | nein | Anfang der gesuchten Sensornamen, Standard `sensor.openweathermap_` |
 | `radar` | nein | `false` schaltet das Radar und die Minutenbalken ab |
 | `radar_km` | nein | Kantenlänge des Radarausschnitts in km, 20 bis 200, Standard 80 |
 | `latitude`, `longitude` | nein | Standort fürs Radar, Standard ist der Standort aus Home Assistant |
@@ -66,10 +96,10 @@ cards:
 | `places` | nein | Orte im Radar: Liste aus `name`, `lat`, `lon` |
 | `lines` | nein | Linien im Radar, z. B. ein Fluss: Liste aus `points` mit `[lat, lon]` |
 | `days` | nein | Anzahl der Tage in der Vorschau, Standard 5 |
-| `height` | nein | Höhe der Karte als CSS-Wert, Standard ist die Fensterhöhe ohne Kopfzeile |
+| `height` | nein | Höhe der Karte als CSS-Wert, Standard `calc(100vh - var(--header-height, 56px))` |
 | `radar_url` | nein | Andere Adresse für die Radarabfrage, z. B. ein eigener Zwischenspeicher |
 
-Die Farben folgen dem Thema von Home Assistant, hell wie dunkel.
+Die Luftdrucktendenz und die 7-Tage-Balken kommen aus der Langzeitstatistik von Home Assistant; Sensoren ohne Statistik lassen diese Teile weg.
 
 ## Datenquellen
 
