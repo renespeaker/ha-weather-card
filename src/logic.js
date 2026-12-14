@@ -214,3 +214,143 @@ export function next12Hours(hourly, now) {
     .filter((h) => h.t + 3600000 > t0)
     .slice(0, 13);
 }
+
+// ---------- Zusätzliche Sensoren ----------
+
+// Schlüssel der Karte → Endung der Sensoren, die die OpenWeatherMap-Integration anlegt.
+export const OWM_KEYS = {
+  temperature: 'temperature',
+  feels_like: 'feels_like_temperature',
+  dew_point: 'dew_point',
+  humidity: 'humidity',
+  pressure: 'pressure',
+  wind_speed: 'wind_speed',
+  wind_gust: 'wind_gust',
+  wind_bearing: 'wind_bearing',
+  uv_index: 'uv_index',
+  cloud_coverage: 'cloud_coverage',
+  visibility: 'visibility',
+  rain_sensor: 'rain',
+};
+
+// Sucht vorhandene Sensoren mit gegebenem Präfix, z. B. sensor.openweathermap_humidity.
+export function discoverSensors(states, prefix = 'sensor.openweathermap_') {
+  const out = {};
+  if (!states || !prefix) return out;
+  for (const [key, suffix] of Object.entries(OWM_KEYS)) {
+    const id = `${prefix}${suffix}`;
+    if (states[id]) out[key] = id;
+  }
+  const warn = Object.keys(states)
+    .filter((id) => id.startsWith('sensor.') && states[id].attributes && 'warning_count' in states[id].attributes)
+    .sort((a, b) => Number(/current|aktuell/.test(b)) - Number(/current|aktuell/.test(a)));
+  if (warn.length) out.warnings = warn[0];
+  return out;
+}
+
+// Amtliche Warnungen aus der DWD-Integration (dwd_weather_warnings).
+export function warningInfo(state) {
+  if (!state || !state.attributes) return null;
+  const a = state.attributes;
+  const count = Number(a.warning_count) || 0;
+  const list = [];
+  for (let i = 1; i <= count; i++) {
+    const head = a[`warning_${i}_headline`] || a[`warning_${i}_name`];
+    if (!head) continue;
+    list.push({
+      headline: String(head),
+      level: Number(a[`warning_${i}_level`]) || Number(state.state) || 1,
+      end: a[`warning_${i}_end`] || null,
+    });
+  }
+  if (!list.length) return null;
+  list.sort((x, y) => y.level - x.level);
+  return { ...list[0], more: list.length - 1 };
+}
+
+const BFT = [
+  [1, 'Windstill'], [6, 'Leiser Zug'], [12, 'Leichte Brise'], [20, 'Schwache Brise'], [29, 'Mäßige Brise'],
+  [39, 'Frische Brise'], [50, 'Starker Wind'], [62, 'Steifer Wind'], [75, 'Stürmisch'], [89, 'Sturm'],
+  [103, 'Schwerer Sturm'], [118, 'Orkanartig'], [Infinity, 'Orkan'],
+];
+export function toKmh(v, unit) {
+  const n = Number(v);
+  if (v === null || v === undefined || Number.isNaN(n)) return null;
+  if (unit === 'm/s') return n * 3.6;
+  if (unit === 'mph') return n * 1.609;
+  if (unit === 'kn') return n * 1.852;
+  return n;
+}
+export function beaufort(kmh) {
+  if (kmh === null || kmh === undefined || Number.isNaN(Number(kmh))) return '';
+  return BFT.find((b) => Number(kmh) < b[0])[1];
+}
+
+export function uvLevel(uv) {
+  const n = Number(uv);
+  if (uv === null || uv === undefined || Number.isNaN(n)) return null;
+  if (n < 3) return { name: 'niedrig', step: 0 };
+  if (n < 6) return { name: 'mäßig', step: 1 };
+  if (n < 8) return { name: 'hoch', step: 2 };
+  if (n < 11) return { name: 'sehr hoch', step: 3 };
+  return { name: 'extrem', step: 4 };
+}
+
+// Sonnenstand des heutigen (bzw. nach Sonnenuntergang des morgigen) Tages.
+export function sunWindow(now, nextRising, nextSetting) {
+  const t = now.getTime();
+  let rise = new Date(nextRising).getTime();
+  const set = new Date(nextSetting).getTime();
+  if (Number.isNaN(rise) || Number.isNaN(set)) return null;
+  const day = set < rise; // Sonne steht am Himmel: nächster Untergang kommt vor nächstem Aufgang
+  if (day) rise -= 86400000;
+  const progress = day ? Math.max(0, Math.min(1, (t - rise) / (set - rise))) : null;
+  return { rise, set, progress, length: set - rise, tomorrow: !day && new Date(rise).getDate() !== now.getDate() };
+}
+
+const statT = (r) => (typeof r.start === 'number' ? r.start : new Date(r.start).getTime());
+
+// Stundenmittel (mm/h) zu Tagessummen der letzten n Tage, heute eingeschlossen.
+export function dailyBuckets(rows, now, n = 7) {
+  if (!Array.isArray(rows) || !rows.length) return null;
+  const days = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    days.push({ day: d.getTime(), end: new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime(), mm: 0 });
+  }
+  for (const r of rows) {
+    const t = statT(r);
+    const b = days.find((d) => t >= d.day && t < d.end);
+    if (b) b.mm += Number(r.mean) || 0;
+  }
+  return days.map(({ day, mm }) => ({ day, mm }));
+}
+
+// Luftdrucktendenz aus Stundenmitteln: Änderung über die letzten 3 Stunden.
+export function pressureTrend(rows) {
+  if (!Array.isArray(rows) || rows.length < 2) return null;
+  const s = [...rows].sort((a, b) => statT(a) - statT(b));
+  const last = s[s.length - 1];
+  const ref = s.find((r) => statT(last) - statT(r) <= 3 * 3600000) || s[0];
+  const d = (Number(last.mean) || 0) - (Number(ref.mean) || 0);
+  if (statT(last) === statT(ref)) return null;
+  const word = d >= 3 ? 'stark steigend' : d >= 1 ? 'steigend' : d <= -3 ? 'stark fallend' : d <= -1 ? 'fallend' : 'gleichbleibend';
+  return { delta: d, word, dir: d >= 1 ? 1 : d <= -1 ? -1 : 0 };
+}
+
+// Farbe zu einer Temperatur, für Tagesbalken und Temperaturkurve.
+const TSTOPS = [[-10, [76, 126, 243]], [0, [108, 182, 255]], [8, [95, 196, 170]], [16, [242, 181, 68]], [25, [240, 138, 60]], [35, [214, 69, 69]]];
+export function tempColor(t) {
+  const v = Number(t);
+  if (Number.isNaN(v)) return 'rgb(150,160,170)';
+  if (v <= TSTOPS[0][0]) return `rgb(${TSTOPS[0][1].join(',')})`;
+  for (let i = 1; i < TSTOPS.length; i++) {
+    const [t1, c1] = TSTOPS[i];
+    const [t0, c0] = TSTOPS[i - 1];
+    if (v <= t1) {
+      const k = (v - t0) / (t1 - t0);
+      return `rgb(${c0.map((c, j) => Math.round(c + (c1[j] - c) * k)).join(',')})`;
+    }
+  }
+  return `rgb(${TSTOPS[TSTOPS.length - 1][1].join(',')})`;
+}

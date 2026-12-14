@@ -133,3 +133,70 @@ test('Zahlen und Summen', () => {
   assert.equal(sumStatsMeans([]), null);
   assert.equal(next12Hours(hours('2026-12-10T19:00:00+01:00', Array(20).fill(0)), now).length, 13);
 });
+
+import { discoverSensors, warningInfo, beaufort, toKmh, uvLevel, sunWindow, dailyBuckets, pressureTrend, tempColor } from '../src/logic.js';
+
+test('Sensoren der OpenWeatherMap-Integration werden gefunden', () => {
+  const s = discoverSensors({
+    'sensor.openweathermap_humidity': { state: '80', attributes: {} },
+    'sensor.openweathermap_uv_index': { state: '1', attributes: {} },
+    'sensor.bonn_current_warning_level': { state: '2', attributes: { warning_count: 1 } },
+    'sensor.bonn_advance_warning_level': { state: '0', attributes: { warning_count: 0 } },
+  });
+  assert.equal(s.humidity, 'sensor.openweathermap_humidity');
+  assert.equal(s.uv_index, 'sensor.openweathermap_uv_index');
+  assert.equal(s.pressure, undefined);
+  assert.equal(s.warnings, 'sensor.bonn_current_warning_level');
+});
+
+test('Warnung mit höchster Stufe zuerst', () => {
+  const w = warningInfo({ state: '3', attributes: { warning_count: 2, warning_1_headline: 'Amtliche WARNUNG vor GLÄTTE', warning_1_level: 1, warning_2_headline: 'Amtliche UNWETTERWARNUNG vor ORKANBÖEN', warning_2_level: 3 } });
+  assert.equal(w.level, 3);
+  assert.match(w.headline, /ORKAN/);
+  assert.equal(w.more, 1);
+  assert.equal(warningInfo({ state: '0', attributes: { warning_count: 0 } }), null);
+});
+
+test('Wind in Beaufort-Worten', () => {
+  assert.equal(beaufort(0), 'Windstill');
+  assert.equal(beaufort(26), 'Mäßige Brise');
+  assert.equal(beaufort(toKmh(20, 'm/s')), 'Stürmisch');
+});
+
+test('UV-Stufen', () => {
+  assert.equal(uvLevel(1).name, 'niedrig');
+  assert.equal(uvLevel(6.5).name, 'hoch');
+  assert.equal(uvLevel(null), null);
+});
+
+test('Sonnenstand am Tag und in der Nacht', () => {
+  const day = sunWindow(new Date('2026-12-10T12:00:00+01:00'), '2026-12-11T08:22:00+01:00', '2026-12-10T16:28:00+01:00');
+  assert.ok(day.progress > 0.4 && day.progress < 0.6);
+  assert.equal(new Date(day.rise).getHours(), 8);
+  const night = sunWindow(new Date('2026-12-10T21:00:00+01:00'), '2026-12-11T08:22:00+01:00', '2026-12-11T16:28:00+01:00');
+  assert.equal(night.progress, null);
+  assert.equal(night.tomorrow, true);
+});
+
+test('Regen je Tag aus Stundenmitteln', () => {
+  const rows = [
+    { start: new Date('2026-12-10T03:00:00+01:00').getTime(), mean: 1.5 },
+    { start: new Date('2026-12-10T04:00:00+01:00').getTime(), mean: 0.5 },
+    { start: '2026-12-08T10:00:00+01:00', mean: 3 },
+  ];
+  const d = dailyBuckets(rows, now, 7);
+  assert.equal(d.length, 7);
+  assert.equal(d[6].mm, 2);
+  assert.equal(d[4].mm, 3);
+});
+
+test('Luftdrucktendenz über 3 Stunden', () => {
+  const h = (i, v) => ({ start: now.getTime() - (4 - i) * 3600000, mean: v });
+  assert.equal(pressureTrend([h(0, 1010), h(1, 1009), h(2, 1008), h(3, 1007), h(4, 1006)]).word, 'stark fallend');
+  assert.equal(pressureTrend([h(3, 1007), h(4, 1007.4)]).dir, 0);
+});
+
+test('Temperaturfarben', () => {
+  assert.equal(tempColor(0), 'rgb(108,182,255)');
+  assert.notEqual(tempColor(20), tempColor(0));
+});
