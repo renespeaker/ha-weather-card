@@ -5,7 +5,7 @@ import {
   parseAir, aqiLevel, dwdPollen, LEVELS, MOON, moonShape, overpassUrl, pickPlaces, hints, lightning,
 } from './logic.js';
 
-const VERSION = '0.4.0';
+const VERSION = '0.4.1';
 const OM_REFRESH_MS = 30 * 60000;
 const LVL_COLORS = ['var(--line)', '#8CCB6A', '#F2B544', '#E5533D'];
 const AQI_COLORS = ['#3FB27F', '#8CCB6A', '#F2C744', '#F08A3C', '#D64545', '#9B4DCA'];
@@ -146,6 +146,7 @@ svg.ch{display:block;width:100%;flex:1;min-height:0;overflow:visible}
 svg.ch text{font-family:inherit;font-size:11px;fill:var(--muted)}
 svg.ch .t{fill:var(--text);font-weight:700;font-size:13px}
 svg.ch .p{fill:var(--rain);font-weight:700}
+svg.ch.big text{font-size:13px}
 .dl{display:grid;grid-template-columns:48px 32px 118px 32px minmax(0,1fr) 32px;align-items:center;gap:10px;font-size:14px;flex:1}
 .dl .r{text-align:right}
 .dl .pr{font-size:12px;white-space:nowrap}
@@ -174,7 +175,7 @@ input[type=range]{flex:1;min-width:0;accent-color:var(--rain);height:28px}
 .tile .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
 .tile .v{font-size:24px;font-weight:700;line-height:1.05;white-space:nowrap;font-variant-numeric:tabular-nums}
 .tile .v small{font-size:13px;font-weight:500;color:var(--muted);margin-left:3px}
-.tile .s{font-size:12px;color:var(--muted);line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tile .s{font-size:13px;color:var(--muted);line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .tile .gfx{flex:none}
 .meter{height:6px;border-radius:3px;background:var(--inner);position:relative;overflow:hidden;margin-top:2px}
 .meter i{position:absolute;left:0;top:0;bottom:0;border-radius:3px}
@@ -643,7 +644,12 @@ class HaWeatherCard extends HTMLElement {
     const hrs = next12Hours(this._hourly, now);
     const rows = [];
     if (t && (num(t.temperature) !== null || num(t.templow) !== null)) {
-      rows.push(`<div class="r"><span class="mu">Heute</span><span class="num big"><span style="color:${tempColor(t.temperature)}">↑ ${fmtNum(t.temperature)}°</span> &nbsp;<span style="color:${tempColor(t.templow)}">↓ ${fmtNum(t.templow)}°</span></span></div>`);
+      // gemessener Wert zählt mit, sonst steht „↑ 8°“ neben 9,5° draußen
+      const hi = [num(t.temperature), temp].filter((v) => v !== null);
+      const lo = [num(t.templow), temp].filter((v) => v !== null);
+      const tHi = hi.length ? Math.max(...hi) : null;
+      const tLo = lo.length ? Math.min(...lo) : null;
+      rows.push(`<div class="r"><span class="mu">Heute</span><span class="num big"><span style="color:${tempColor(tHi)}">↑ ${fmtNum(tHi)}°</span> &nbsp;<span style="color:${tempColor(tLo)}">↓ ${fmtNum(tLo)}°</span></span></div>`);
     }
     const prob = hrs.slice(0, 6).map((x) => num((this._hourly || []).find((f) => new Date(f.datetime).getTime() === x.t)?.precipitation_probability)).filter((v) => v !== null);
     const mm6 = hrs.slice(0, 6).reduce((s, x) => s + x.mm, 0);
@@ -689,14 +695,14 @@ class HaWeatherCard extends HTMLElement {
   _renderMinutes(now, nowcast) {
     const el = this._el.min;
     const bars = nowcast ? bars60(nowcast, now) : [];
-    const W = 608;
-    const H = 84;
+    const W = Math.max(240, Math.round(el.clientWidth || 608));
+    const H = Math.max(64, Math.round((el.clientHeight || 120) - 36));
     const base = H - 18;
     const sc = (v) => Math.min(1, Math.sqrt(Math.max(0, v) / 10)); // Wurzelskala bis 10 mm/h
     if (bars.length >= 6) {
       const wet = bars.some((b) => b.mmh >= WET_MMH);
       const peak = Math.max(...bars.map((b) => b.mmh));
-      const guides = [[0.5, 'leicht'], [2.5, 'mäßig'], [10, 'stark']].map(([v, n]) => {
+      const guides = (H < 110 ? [[0.5, 'leicht'], [10, 'stark']] : [[0.5, 'leicht'], [2.5, 'mäßig'], [10, 'stark']]).map(([v, n]) => {
         const y = base - sc(v) * (base - 4);
         return `<line x1="0" x2="${W - 46}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--line)" stroke-dasharray="3 4"/><text x="${W}" y="${(y + 4).toFixed(1)}" text-anchor="end">${n}</text>`;
       }).join('');
@@ -711,8 +717,8 @@ class HaWeatherCard extends HTMLElement {
         const label = i === 0 ? 'jetzt' : hhmm(now.getTime() + i * 5 * 60000);
         return `<text x="${x.toFixed(1)}" y="${H - 2}" text-anchor="${i === 0 ? 'start' : i === 12 ? 'end' : 'middle'}">${label}</text>`;
       }).join('');
-      el.innerHTML = `<div class="hd"><h2>Regen nächste 60 Minuten</h2><span class="mu">${wet ? `bis ${fmtNum(peak, 1)} mm/h` : 'kein Regen erwartet'} · Radar DWD</span></div>
-        <svg class="ch" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${guides}${rects}${ticks}</svg>`;
+      el.innerHTML = `<div class="hd"><h2>Regen 60 Min.</h2><span class="mu">${wet ? `bis ${fmtNum(peak, 1)} mm/h` : 'kein Regen'} · DWD</span></div>
+        <svg class="ch big" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">${guides}${rects}${ticks}</svg>`;
       return;
     }
     const hrs = next12Hours(this._hourly, now).slice(0, 3);
@@ -727,8 +733,8 @@ class HaWeatherCard extends HTMLElement {
       return `<rect x="${(i * bw + 6).toFixed(1)}" y="${(base - bh).toFixed(1)}" width="${(bw - 12).toFixed(1)}" height="${bh.toFixed(1)}" rx="4" fill="${x.mm >= 0.05 ? 'var(--rain)' : 'var(--line)'}"/>
         <text x="${(i * bw + bw / 2).toFixed(1)}" y="${H - 2}" text-anchor="middle">${hhmm(x.t)} · ${fmtNum(x.mm, 1)} mm</text>`;
     }).join('');
-    el.innerHTML = `<div class="hd"><h2>Regen nächste 3 Stunden</h2><span class="mu">Radar nicht verfügbar</span></div>
-      <svg class="ch" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${rects}</svg>`;
+    el.innerHTML = `<div class="hd"><h2>Regen 3 Std.</h2><span class="mu">ohne Radar</span></div>
+      <svg class="ch big" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet">${rects}</svg>`;
   }
 
   _isDay(t) {
@@ -824,9 +830,11 @@ class HaWeatherCard extends HTMLElement {
       const valid = temps.filter((v) => v !== null);
       const tmin = Math.min(...valid);
       const tmax = Math.max(...valid);
-      const barMax = Math.min(48, (H - 96) * 0.35);
-      const tTop = top + 4;
-      const tBot = base - barMax - 18;
+      const wetAny = rows.some((p) => p.mm >= 0.05);
+      const probAny = rows.some((p) => p.prob !== null && p.prob > 0);
+      const barMax = wetAny ? Math.min(48, (H - 96) * 0.35) : 0;
+      const tTop = top + 22;
+      const tBot = base - barMax - (wetAny ? 18 : probAny ? 8 : 14);
       const y = (v) => (tmax === tmin ? (tTop + tBot) / 2 : tTop + ((tmax - v) / (tmax - tmin)) * (tBot - tTop));
       const pts = temps.map((v, i) => (v === null ? null : [cx(i), y(v)])).filter(Boolean);
       const line = smooth(pts);
@@ -836,7 +844,7 @@ class HaWeatherCard extends HTMLElement {
         const x = cx(i);
         const bh = p.mm >= 0.05 ? Math.max(3, (p.mm / pmax) * barMax) : 0;
         return `${bh ? `<rect x="${(x - step * 0.3).toFixed(1)}" y="${(base - bh).toFixed(1)}" width="${(step * 0.6).toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="var(--rain)"/>` : ''}
-          ${p.prob === null ? '' : `<text class="${p.prob >= 30 ? 'p' : ''}" x="${x.toFixed(1)}" y="${H - 4}" text-anchor="middle">${fmtNum(p.prob)} %</text>`}`;
+          ${p.prob === null || !probAny ? '' : `<text class="${p.prob >= 30 ? 'p' : ''}" x="${x.toFixed(1)}" y="${H - 4}" text-anchor="middle">${fmtNum(p.prob)} %</text>`}`;
       }).join('');
       info = `Höchst ${fmtNum(tmax)}° · Tiefst ${fmtNum(tmin)}°`;
       body = `<defs><linearGradient id="tg" gradientUnits="userSpaceOnUse" x1="0" y1="${tTop}" x2="0" y2="${tBot}"><stop offset="0" stop-color="${tempColor(tmax)}"/><stop offset="1" stop-color="${tempColor(tmin)}"/></linearGradient>
@@ -955,7 +963,7 @@ class HaWeatherCard extends HTMLElement {
       const gust = this._val('wind_gust', 'wind_gust_speed');
       const from = compass(bear);
       const arrow = bear === null ? '' : `<g transform="rotate(${(bear + 180) % 360} 30 30)"><path d="M30 12l7 16h-14z" fill="var(--text)"/><path d="M30 26v22" stroke="var(--text)" stroke-width="3" stroke-linecap="round"/></g>`;
-      const gfx = `<svg width="60" height="60" viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="27" fill="var(--inner)"/><text x="30" y="11" text-anchor="middle" style="font-size:9px;font-weight:700;fill:var(--muted)">N</text>${arrow}</svg>`;
+      const gfx = `<svg width="52" height="52" viewBox="0 0 60 60" aria-hidden="true"><circle cx="30" cy="30" r="27" fill="var(--inner)"/><text x="30" y="11" text-anchor="middle" style="font-size:9px;font-weight:700;fill:var(--muted)">N</text>${arrow}</svg>`;
       tiles.push(this._tile('Wind', fmtNum(wind), u, `${from ? `aus ${from} · ` : ''}${beaufort(toKmh(wind, u))}${gust !== null ? ` · Böen ${fmtNum(gust)}` : ''}`, gfx));
     }
 
