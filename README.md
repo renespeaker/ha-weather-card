@@ -15,13 +15,13 @@ Seit 0.3.0 kommen WetterOnline-Radar, Open-Meteo (Wind, Regenwahrscheinlichkeit,
 ## Was die Karte zeigt
 
 - **Jetzt:** Temperatur, gefühlte Temperatur und ein Aussagesatz wie „Regen bis ca. 02:00, danach trocken“.
-- **Regen in den nächsten 60 Minuten:** Balken in 5-Minuten-Schritten aus dem Radar des Deutschen Wetterdienstes.
+- **Regen in den nächsten 60 Minuten:** Balken in 5-Minuten-Schritten aus dem Radar des Deutschen Wetterdienstes, daneben der Regen der letzten 7 Tage mit Wert je Tag.
 - **Radar:** umschaltbar zwischen **WetterOnline** (eingebettetes Regenradar von wetteronline.de, Standard) und **DWD** (eigene Zeichnung, eine Stunde Rückblick und bis zu zwei Stunden Vorhersage, Schieber und Abspielknopf). Die Wahl bleibt am Gerät gespeichert.
 - **Pollen und Luft:** EU-Luftqualitätsindex und Pollenbelastung jetzt und morgen aus Open-Meteo (CAMS), oder aus den Sensoren der Integration „DWD Pollenflug“, wenn es sie gibt.
 - **Nächste 12 Stunden** und **nächste Tage** aus der Wetter-Entität.
 - **Nächste 12 Stunden:** drei Diagramme zum Umschalten: Temperatur, Niederschlag (Menge und Wahrscheinlichkeit) und Wind (Mittelwind, Böen, Richtung). Nach zwei Minuten springt die Ansicht auf Temperatur zurück.
 - **Nächste Tage:** Symbol, Regenmenge und -wahrscheinlichkeit, Temperaturspanne als farbiger Balken (blau kalt, gelb mild, orange warm).
-- **Kacheln:** Wind mit Kompass und Beaufort, Luftfeuchte mit Taupunkt, Luftdruck mit 3-Stunden-Tendenz, Sonne mit Tagbogen, UV-Index, Regen der letzten 7 Tage als Balken, dazu eigene Sensoren, Bewölkung und Sicht, solange Platz ist.
+- **Kacheln:** Wind mit Kompass und Beaufort, Luftfeuchte mit Taupunkt, Luftdruck mit 3-Stunden-Tendenz, Sonne mit Tagbogen, UV-Index, dazu eigene Sensoren, Bewölkung und Sicht, solange Platz ist.
 - **Amtliche Warnungen** des DWD als farbiges Band ganz oben, nur wenn eine Warnung gilt.
 
 Fällt eine Quelle aus, zeigt das Feld einen ruhigen Ersatz: ohne Radar erscheinen die nächsten 3 Stunden aus der Stundenvorhersage, fehlende Kennzahlen entfallen.

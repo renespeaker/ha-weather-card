@@ -5,7 +5,7 @@ import {
   parseAir, aqiLevel, dwdPollen, LEVELS, MOON, moonShape,
 } from './logic.js';
 
-const VERSION = '0.3.1';
+const VERSION = '0.3.2';
 const OM_REFRESH_MS = 30 * 60000;
 const LVL_COLORS = ['var(--line)', '#8CCB6A', '#F2B544', '#E5533D'];
 const AQI_COLORS = ['#3FB27F', '#8CCB6A', '#F2C744', '#F08A3C', '#D64545', '#9B4DCA'];
@@ -126,10 +126,16 @@ button.tab.on{border-color:var(--text);background:var(--text);color:var(--card)}
 .today .r{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13px}
 .today .big{font-size:16px}
 .col{display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0}
-.rain60{height:128px;flex:none}
+.rain60{height:140px;flex:none}
 .days{height:262px;flex:none}
 .pol{height:160px;flex:none}
-.haswarn{grid-template-rows:auto 104px minmax(0,1fr) 116px}.haswarn .temp{font-size:54px}.haswarn .hero>.wx{width:76px;height:76px}.haswarn .hl{font-size:22px}.haswarn .pol{height:140px}.haswarn .days{height:248px}.haswarn .rain60{height:110px}
+.rrow{flex-direction:row;gap:14px}
+.rleft{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
+.r7{flex:none;width:262px;border-left:1px solid var(--line);padding-left:14px;display:flex;flex-direction:column;gap:4px}
+.r7 svg{flex:1;min-height:0;width:100%}
+.r7 text{font-family:inherit;font-size:11px;fill:var(--muted)}
+.r7 .t{fill:var(--text);font-weight:700}
+.haswarn{grid-template-rows:auto 104px minmax(0,1fr) 116px}.haswarn .temp{font-size:54px}.haswarn .hero>.wx{width:76px;height:76px}.haswarn .hl{font-size:22px}.haswarn .pol{height:140px}.haswarn .days{height:248px}.haswarn .rain60{height:124px}
 .grow{flex:1}
 svg.ch{display:block;width:100%;flex:1;min-height:0;overflow:visible}
 svg.ch text{font-family:inherit;font-size:11px;fill:var(--muted)}
@@ -261,11 +267,11 @@ class HaWeatherCard extends HTMLElement {
       <div class="col"><div class="card radar grow"><div class="hd"><h2 id="rttl">Radar</h2><div class="tabs" id="rtabs"></div></div><div class="rbox" id="rbox"></div>
         <div class="ctl" id="ctl" hidden><button class="sq" id="play" aria-label="Radar abspielen">${PLAY}</button><span id="t0"></span><input id="sl" type="range" min="0" max="0" step="1" aria-label="Zeitpunkt des Radarbilds"><span id="t1"></span><b id="tc"></b></div></div>
         <div class="card pol" id="pol" hidden></div></div>
-      <div class="col"><div class="card rain60" id="min"></div><div class="card grow" id="hrs"></div><div class="card days" id="dys"></div></div>
+      <div class="col"><div class="card rain60 rrow"><div class="rleft" id="min"></div><div class="r7" id="r7" hidden></div></div><div class="card grow" id="hrs"></div><div class="card days" id="dys"></div></div>
       <div class="tiles full" id="sts"></div>
     </div>`;
     const $ = (id) => this.shadowRoot.getElementById(id);
-    this._el = { stage: this.shadowRoot.querySelector('.stage'), warn: $('warn'), now: $('now'), min: $('min'), rttl: $('rttl'), rtabs: $('rtabs'), pol: $('pol'), rbox: $('rbox'), ctl: $('ctl'), play: $('play'), sl: $('sl'), t0: $('t0'), t1: $('t1'), tc: $('tc'), hrs: $('hrs'), dys: $('dys'), sts: $('sts') };
+    this._el = { stage: this.shadowRoot.querySelector('.stage'), warn: $('warn'), now: $('now'), min: $('min'), rttl: $('rttl'), rtabs: $('rtabs'), r7: $('r7'), pol: $('pol'), rbox: $('rbox'), ctl: $('ctl'), play: $('play'), sl: $('sl'), t0: $('t0'), t1: $('t1'), tc: $('tc'), hrs: $('hrs'), dys: $('dys'), sts: $('sts') };
     this._legend = `<span class="lg">${[[0.3, 'leicht'], [2, 'mäßig'], [6, 'stark'], [30, 'heftig']]
       .map(([v, n]) => `<i style="width:12px;height:8px;border-radius:2px;display:inline-block;background:rgba(${rainColor(v).slice(0, 3).join(',')},.9)"></i>${n}`).join(' ')}</span>`;
     try {
@@ -553,6 +559,7 @@ class HaWeatherCard extends HTMLElement {
     this._renderDays();
     this._renderTiles(now, w);
     this._renderPollen();
+    this._renderRain7(now);
     this._renderRadar();
     this._fit();
   }
@@ -775,6 +782,35 @@ class HaWeatherCard extends HTMLElement {
       <svg class="ch" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Vorhersage der nächsten 12 Stunden">${heads}${body}</svg>`;
   }
 
+  _renderRain7(now) {
+    const el = this._el.r7;
+    const d = this._rainDays;
+    if (!Array.isArray(d) || !d.length) {
+      el.hidden = true;
+      el.style.display = 'none';
+      return;
+    }
+    el.hidden = false;
+    el.style.display = '';
+    const tot = d.reduce((s, x) => s + x.mm, 0);
+    const W = 248;
+    const H = 84;
+    const base = H - 16;
+    const mx = Math.max(1, ...d.map((x) => x.mm));
+    const bw = W / d.length;
+    const today = now.toDateString();
+    const bars = d.map((x, i) => {
+      const cx = bw * (i + 0.5);
+      const bh = x.mm >= 0.1 ? Math.max(4, (x.mm / mx) * (base - 18)) : 2;
+      const isToday = new Date(x.day).toDateString() === today;
+      return `<rect x="${(cx - bw * 0.3).toFixed(1)}" y="${(base - bh).toFixed(1)}" width="${(bw * 0.6).toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="${x.mm >= 0.1 ? 'var(--rain)' : 'var(--line)'}"/>
+        <text class="${x.mm >= 0.1 ? 't' : ''}" x="${cx.toFixed(1)}" y="${(base - bh - 4).toFixed(1)}" text-anchor="middle">${x.mm >= 0.1 ? fmtNum(x.mm, x.mm < 10 ? 1 : 0) : '0'}</text>
+        <text x="${cx.toFixed(1)}" y="${H - 2}" text-anchor="middle" style="${isToday ? 'fill:var(--text);font-weight:700' : ''}">${isToday ? 'Heute' : DAYS[new Date(x.day).getDay()]}</text>`;
+    }).join('');
+    el.innerHTML = `<div class="hd"><h2>Regen 7 Tage</h2><span class="mu"><b style="color:var(--text)">${fmtNum(tot, tot < 10 ? 1 : 0)} mm</b></span></div>
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Regen der letzten 7 Tage">${bars}<line x1="0" x2="${W}" y1="${base}" y2="${base}" stroke="var(--line)"/></svg>`;
+  }
+
   _renderPollen() {
     const el = this._el.pol;
     const c = this._config;
@@ -896,17 +932,6 @@ class HaWeatherCard extends HTMLElement {
       tiles.push(`<div class="card tile"><div class="tx"><h2>UV-Index</h2><div class="v">${fmtNum(uv, uv < 10 ? 0 : 0)}<small>${lvl.name}</small></div>
         <div class="seg">${UV_COLORS.map((col, i) => `<i class="${i === lvl.step ? 'on' : ''}" style="background:${col}"></i>`).join('')}</div>
         <div class="s">${lvl.step === 0 ? 'kein Schutz nötig' : lvl.step === 1 ? 'Sonnenschutz empfohlen' : 'Schutz erforderlich'}</div></div></div>`);
-    }
-
-    // Regen der letzten 7 Tage als Balken
-    if (Array.isArray(this._rainDays)) {
-      const tot = this._rainDays.reduce((s, d) => s + d.mm, 0);
-      const mx = Math.max(1, ...this._rainDays.map((d) => d.mm));
-      const gfx = `<svg width="64" height="52" viewBox="0 0 86 56" aria-hidden="true">${this._rainDays.map((d, i) => {
-        const bh = d.mm >= 0.1 ? Math.max(3, (d.mm / mx) * 38) : 2;
-        return `<rect x="${i * 12 + 1}" y="${(42 - bh).toFixed(1)}" width="9" height="${bh.toFixed(1)}" rx="2" fill="${d.mm >= 0.1 ? 'var(--rain)' : 'var(--line)'}"/><text x="${i * 12 + 5.5}" y="54" text-anchor="middle" style="font-size:9px;fill:var(--muted);font-family:inherit">${DAYS[new Date(d.day).getDay()][0]}</text>`;
-      }).join('')}</svg>`;
-      tiles.push(this._tile('7 Tage', fmtNum(tot, tot < 10 ? 1 : 0), 'mm', `Regen, heute ${fmtNum(this._rainDays[6].mm, 1)} mm`, gfx));
     }
 
     // Eigene Sensoren aus dem YAML
