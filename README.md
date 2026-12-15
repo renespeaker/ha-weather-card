@@ -6,19 +6,22 @@ Eine Wetterseite für Home Assistant, gebaut für ein Wall Panel (1280 × 1024, 
 
 ![Vorschau mit Beispieldaten, dunkel](docs/vorschau-dunkel.png)
 
-*Vorschau mit Beispieldaten; das Radarbild ist hier simuliert.*
+![Vorschau mit Warnung, DWD-Radar und Winddiagramm](docs/vorschau-wind.png)
 
-Seit 0.2.0 hat die Karte dasselbe Aussehen wie die Startseite (`ha-start2-card`): gleiche Farben, Schrift, Kartenecken und Überschriften, hell und dunkel. Sie ist fest auf 1280 × 1024 entworfen und skaliert sich als Ganzes auf die Fläche, die sie bekommt, ohne Rollbalken.
+*Vorschau mit Beispieldaten; Radarbild und WetterOnline-Fläche sind hier simuliert.*
+
+Seit 0.3.0 kommen WetterOnline-Radar, Open-Meteo (Wind, Regenwahrscheinlichkeit, UV, Pollen, Luftqualität) und die Mondphase dazu, Schriftgrößen wie bei Start- und Verkehrskarte. Seit 0.2.0 hat die Karte dasselbe Aussehen wie die Startseite (`ha-start2-card`): gleiche Farben, Schrift, Kartenecken und Überschriften, hell und dunkel. Sie ist fest auf 1280 × 1024 entworfen und skaliert sich als Ganzes auf die Fläche, die sie bekommt, ohne Rollbalken.
 
 ## Was die Karte zeigt
 
 - **Jetzt:** Temperatur, gefühlte Temperatur und ein Aussagesatz wie „Regen bis ca. 02:00, danach trocken“.
-- **Regen in den nächsten 60 Minuten:** Balken in 5-Minuten-Schritten aus dem Radar des Deutschen Wetterdienstes.
-- **Radar:** Ausschnitt um den eigenen Standort, eine Stunde Rückblick und bis zu zwei Stunden Vorhersage, mit Schieber und Abspielknopf.
+- **Regen in den nächsten 60 Minuten:** Balken in 5-Minuten-Schritten aus dem Radar des Deutschen Wetterdienstes, daneben der Regen der letzten 7 Tage mit Wert je Tag.
+- **Radar:** umschaltbar zwischen **WetterOnline** (eingebettetes Regenradar von wetteronline.de, Standard) und **DWD** (eigene Zeichnung, eine Stunde Rückblick und bis zu zwei Stunden Vorhersage, Schieber und Abspielknopf). Die Wahl bleibt am Gerät gespeichert.
+- **Pollen und Luft:** EU-Luftqualitätsindex und Pollenbelastung jetzt und morgen aus Open-Meteo (CAMS), oder aus den Sensoren der Integration „DWD Pollenflug“, wenn es sie gibt.
 - **Nächste 12 Stunden** und **nächste Tage** aus der Wetter-Entität.
-- **Nächste 12 Stunden:** Wettersymbol je Stunde, Temperaturkurve, Niederschlagsmenge und Regenwahrscheinlichkeit; Nachtstunden sind leicht abgesetzt.
+- **Nächste 12 Stunden:** drei Diagramme zum Umschalten: Temperatur, Niederschlag (Menge und Wahrscheinlichkeit) und Wind (Mittelwind, Böen, Richtung). Nach zwei Minuten springt die Ansicht auf Temperatur zurück.
 - **Nächste Tage:** Symbol, Regenmenge und -wahrscheinlichkeit, Temperaturspanne als farbiger Balken (blau kalt, gelb mild, orange warm).
-- **Kacheln:** Wind mit Kompass und Beaufort, Luftfeuchte mit Taupunkt, Luftdruck mit 3-Stunden-Tendenz, Sonne mit Tagbogen, UV-Index, Regen der letzten 7 Tage als Balken, dazu eigene Sensoren, Bewölkung und Sicht, solange Platz ist.
+- **Kacheln:** Wind mit Kompass und Beaufort, Luftfeuchte mit Taupunkt, Luftdruck mit 3-Stunden-Tendenz, Sonne mit Tagbogen, UV-Index, dazu eigene Sensoren, Bewölkung und Sicht, solange Platz ist.
 - **Amtliche Warnungen** des DWD als farbiges Band ganz oben, nur wenn eine Warnung gilt.
 
 Fällt eine Quelle aus, zeigt das Feld einen ruhigen Ersatz: ohne Radar erscheinen die nächsten 3 Stunden aus der Stundenvorhersage, fehlende Kennzahlen entfallen.
@@ -90,6 +93,11 @@ Unter `sensors` stehen beliebige weitere Sensoren als Kacheln. Es passen bis zu 
 | `auto_sensors` | nein | `false` schaltet die Suche nach OpenWeatherMap-Sensoren ab |
 | `sensor_prefix` | nein | Anfang der gesuchten Sensornamen, Standard `sensor.openweathermap_` |
 | `radar` | nein | `false` schaltet das Radar und die Minutenbalken ab |
+| `radar_source` | nein | `wetteronline` (Standard) oder `dwd`, Startwert des Radar-Umschalters |
+| `wetteronline_url` | nein | Eigene Adresse für das WetterOnline-Radar, Standard ist der Ausschnitt um den Standort |
+| `open_meteo` | nein | `false` schaltet den Abruf bei Open-Meteo ab (Wind- und Regenwahrscheinlichkeit als Ersatz, UV, Pollen, Luft) |
+| `pollen` | nein | `false` blendet „Pollen und Luft“ aus |
+| `moon` | nein | Mondphasen-Sensor, Standard `sensor.moon_phase` (Integration „Mond“) |
 | `radar_km` | nein | Kantenlänge des Radarausschnitts in km, 20 bis 200, Standard 80 |
 | `latitude`, `longitude` | nein | Standort fürs Radar, Standard ist der Standort aus Home Assistant |
 | `home_label` | nein | Beschriftung des eigenen Standorts im Radar |
@@ -102,6 +110,9 @@ Unter `sensors` stehen beliebige weitere Sensoren als Kacheln. Es passen bis zu 
 Die Luftdrucktendenz und die 7-Tage-Balken kommen aus der Langzeitstatistik von Home Assistant; Sensoren ohne Statistik lassen diese Teile weg.
 
 ## Datenquellen
+
+- WetterOnline: nur das eingebettete Radar. WetterOnline bietet keine offene Daten-Schnittstelle, Zahlen kommen deshalb nicht von dort.
+- [Open-Meteo](https://open-meteo.com/): Stundenwerte für Wind, Böen, Windrichtung, Regenwahrscheinlichkeit und UV, wo die Wetter-Entität sie nicht hat; Pollen und Luftqualität aus CAMS. Frei für private Nutzung, ohne Schlüssel. Pollen gibt es nur in Europa und nur in der Saison.
 
 - Wetter und Vorhersage: die angegebene Wetter-Entität in Home Assistant.
 - Radar und Minutenwerte: [Bright Sky](https://brightsky.dev/) mit dem Radarprodukt RV des Deutschen Wetterdienstes, 1-km-Raster, alle 5 Minuten, ohne Schlüssel. Der Browser des Panels ruft die Daten direkt ab und braucht dafür Internetzugang. Abdeckung: Deutschland.

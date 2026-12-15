@@ -200,3 +200,41 @@ test('Temperaturfarben', () => {
   assert.equal(tempColor(0), 'rgb(108,182,255)');
   assert.notEqual(tempColor(20), tempColor(0));
 });
+
+import { woRadarUrl, parseOmHourly, parseAir, pollenLevel, aqiLevel, dwdPollen, moonShape } from '../src/logic.js';
+
+test('WetterOnline-Radar auf den Standort', () => {
+  assert.equal(woRadarUrl(50.7391, 7.151), 'https://radar.wo-cloud.com/mobile/wr/compact?wrx=50.739,7.151&wrm=');
+});
+
+test('Open-Meteo-Stundenwerte', () => {
+  const h = parseOmHourly({ hourly: { time: [1765400400], temperature_2m: [5.2], wind_speed_10m: [18], wind_gusts_10m: [40], precipitation_probability: [70] } });
+  assert.equal(h[0].t, 1765400400000);
+  assert.equal(h[0].gust, 40);
+  assert.equal(h[0].uv, null);
+});
+
+test('Pollen jetzt und morgen, Luftqualität', () => {
+  const day = (h) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, h).getTime() / 1000;
+  const a = parseAir({
+    current: { european_aqi: 27, birch_pollen: 40, grass_pollen: 0, alder_pollen: null },
+    hourly: { time: [day(10), day(14)], birch_pollen: [10, 120], grass_pollen: [0, 3] },
+  }, now);
+  const birch = a.pollen.find((p) => p.name === 'Birke');
+  assert.equal(birch.now, 2);
+  assert.equal(birch.tomorrow, 3);
+  assert.equal(a.pollen.find((p) => p.name === 'Gräser').tomorrow, 1);
+  assert.equal(a.pollen.some((p) => p.name === 'Erle'), false);
+  assert.equal(aqiLevel(27).name, 'ordentlich');
+  assert.equal(pollenLevel(0, [1, 10, 50]), 0);
+});
+
+test('DWD-Pollenflug-Sensoren', () => {
+  const p = dwdPollen({ 'sensor.pollenflug_birke_41': { state: '1.5', attributes: { state_tomorrow: 2.5 } }, 'sensor.pollenflug_foo_41': { state: '1', attributes: {} } });
+  assert.deepEqual(p, [{ name: 'Birke', now: 2, tomorrow: 3 }]);
+});
+
+test('Mondphase', () => {
+  assert.deepEqual(moonShape('first_quarter'), { lit: 0.5, waxing: true });
+  assert.equal(moonShape('x'), null);
+});
