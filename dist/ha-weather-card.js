@@ -459,7 +459,7 @@ function moonShape(phase) {
 }
 
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.1';
 const OM_REFRESH_MS = 30 * 60000;
 const LVL_COLORS = ['var(--line)', '#8CCB6A', '#F2B544', '#E5533D'];
 const AQI_COLORS = ['#3FB27F', '#8CCB6A', '#F2C744', '#F08A3C', '#D64545', '#9B4DCA'];
@@ -549,7 +549,7 @@ const STYLE = `
   --rain:#6CB6FF;--rain-soft:rgba(108,182,255,.16);--temp:#FF9F5A;--moon:#E8EEF2;--cloud:#8896A3;--cloud-dark:#5E6B77;--snow:#E8EEF2;--map:#141B21}
 *{box-sizing:border-box}
 .stage{position:absolute;left:0;top:0;width:${DESIGN_W}px;height:${DESIGN_H}px;transform-origin:0 0;padding:16px;display:grid;gap:12px;
-  grid-template-columns:600px minmax(0,1fr);grid-template-rows:auto 172px minmax(0,1fr) 116px;
+  grid-template-columns:600px minmax(0,1fr);grid-template-rows:auto 112px minmax(0,1fr) 116px;
   background:var(--bg);color:var(--text);font-size:13px;line-height:1.3}
 .card{background:var(--card);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;overflow:hidden}
 h2{margin:0;font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -567,23 +567,23 @@ button.tab.on{border-color:var(--text);background:var(--text);color:var(--card)}
 .warn{display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:12px;color:#0F1418;font-weight:700;font-size:15px}
 .warn .mu{color:inherit;opacity:.8;font-weight:500}
 .warn svg{flex:none}
-.hero{flex-direction:row;align-items:center;gap:20px;padding:14px 20px}
+.hero{flex-direction:row;align-items:center;gap:16px;padding:10px 16px}
 .hero .wx{flex:none}
-.temp{font-size:88px;font-weight:700;letter-spacing:-4px;line-height:.95;font-variant-numeric:tabular-nums;white-space:nowrap}
-.temp small{font-size:44px;letter-spacing:0;vertical-align:top;margin-left:2px}
-.feel{font-size:15px;margin-top:6px;white-space:nowrap}
+.temp{font-size:58px;font-weight:700;letter-spacing:-2px;line-height:.95;font-variant-numeric:tabular-nums;white-space:nowrap}
+.temp small{font-size:28px;letter-spacing:0;vertical-align:top;margin-left:2px}
+.feel{font-size:13px;margin-top:4px;white-space:nowrap}
 .vr{align-self:stretch;width:1px;background:var(--line);flex:none}
 .head{flex:1;min-width:0}
-.hl{font-size:30px;font-weight:700;line-height:1.15;letter-spacing:-.5px}
-.sub{font-size:15px;margin-top:6px}
-.today{flex:none;width:280px;align-self:stretch;background:var(--inner);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;justify-content:space-between}
-.today .r{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:14px}
-.today .big{font-size:20px}
+.hl{font-size:24px;font-weight:700;line-height:1.15;letter-spacing:-.5px}
+.sub{font-size:13px;margin-top:4px}
+.today{flex:none;width:260px;align-self:stretch;background:var(--inner);border-radius:10px;padding:6px 12px;display:flex;flex-direction:column;justify-content:space-between}
+.today .r{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13px}
+.today .big{font-size:16px}
 .col{display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0}
-.rain60{height:116px;flex:none}
-.days{height:254px;flex:none}
-.pol{height:150px;flex:none}
-.haswarn{grid-template-rows:auto 148px minmax(0,1fr) 116px}.haswarn .temp{font-size:76px}.haswarn .hero>.wx{width:104px;height:104px}.haswarn .hl{font-size:26px}.haswarn .pol{height:132px}.haswarn .days{height:226px}.haswarn .rain60{height:110px}
+.rain60{height:128px;flex:none}
+.days{height:262px;flex:none}
+.pol{height:160px;flex:none}
+.haswarn{grid-template-rows:auto 104px minmax(0,1fr) 116px}.haswarn .temp{font-size:54px}.haswarn .hero>.wx{width:76px;height:76px}.haswarn .hl{font-size:22px}.haswarn .pol{height:140px}.haswarn .days{height:248px}.haswarn .rain60{height:110px}
 .grow{flex:1}
 svg.ch{display:block;width:100%;flex:1;min-height:0;overflow:visible}
 svg.ch text{font-family:inherit;font-size:11px;fill:var(--muted)}
@@ -1058,7 +1058,7 @@ class HaWeatherCard extends HTMLElement {
       rows.push(`<div class="r"><span class="mu">${gust !== null ? 'Böen' : 'Wind'}</span><span class="num">${fmtNum(gust ?? wind)} ${esc(u)}</span></div>`);
     }
     this._el.now.innerHTML = `
-      ${wxIcon(cond, 128)}
+      ${wxIcon(cond, 84)}
       <div><div class="temp">${temp === null ? '–' : fmtNum(temp, 1)}<small>°</small></div>
       <div class="feel mu">${[feels === null ? '' : `gefühlt ${fmtNum(feels)}°`, esc(CONDITIONS[w.state] || '')].filter(Boolean).join(' · ')}</div></div>
       <div class="vr"></div>
