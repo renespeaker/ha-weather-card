@@ -2,10 +2,10 @@ import {
   summarize, gridOffsetKm, homeSeries, parseRadar, bars60, nearestIndex, rainColor,
   next12Hours, compass, fmtNum, hhmm, WET_MMH, discoverSensors, warningInfo, beaufort, toKmh,
   uvLevel, sunWindow, dailyBuckets, pressureTrend, tempColor, woRadarUrl, openMeteoUrls, parseOmHourly,
-  parseAir, aqiLevel, dwdPollen, LEVELS, MOON, moonShape,
+  parseAir, aqiLevel, dwdPollen, LEVELS, MOON, moonShape, overpassUrl, pickPlaces, hints, lightning,
 } from './logic.js';
 
-const VERSION = '0.3.2';
+const VERSION = '0.4.0';
 const OM_REFRESH_MS = 30 * 60000;
 const LVL_COLORS = ['var(--line)', '#8CCB6A', '#F2B544', '#E5533D'];
 const AQI_COLORS = ['#3FB27F', '#8CCB6A', '#F2C744', '#F08A3C', '#D64545', '#9B4DCA'];
@@ -121,7 +121,12 @@ button.tab.on{border-color:var(--text);background:var(--text);color:var(--card)}
 .vr{align-self:stretch;width:1px;background:var(--line);flex:none}
 .head{flex:1;min-width:0}
 .hl{font-size:24px;font-weight:700;line-height:1.15;letter-spacing:-.5px}
-.sub{font-size:13px;margin-top:4px}
+.sub{font-size:13px;margin-top:2px}
+.chips{display:flex;gap:6px;margin-top:6px;flex-wrap:nowrap;overflow:hidden}
+.chip{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap;background:var(--inner);color:var(--muted)}
+.chip.warn{background:var(--accent-soft);color:var(--accent-text)}
+.chip.bad{background:var(--bad);color:#fff}
+.chip.good{background:rgba(30,158,122,.14);color:var(--good)}
 .today{flex:none;width:260px;align-self:stretch;background:var(--inner);border-radius:10px;padding:6px 12px;display:flex;flex-direction:column;justify-content:space-between}
 .today .r{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13px}
 .today .big{font-size:16px}
@@ -224,6 +229,9 @@ class HaWeatherCard extends HTMLElement {
       open_meteo: true,
       pollen: true,
       moon: 'sensor.moon_phase',
+      auto_places: true,
+      hints: true,
+      lightning: true,
       radar_km: 80,
       radar_url: 'https://api.brightsky.dev/radar',
       places: [],
@@ -320,6 +328,7 @@ class HaWeatherCard extends HTMLElement {
       this._loadRadar();
       this._timers.push(setInterval(() => this._loadRadar(), RADAR_REFRESH_MS));
     }
+    this._loadPlaces();
     this._loadStats();
     this._timers.push(setInterval(() => this._loadStats(), STATS_REFRESH_MS));
     if (this._config.open_meteo) {
@@ -455,6 +464,41 @@ class HaWeatherCard extends HTMLElement {
     this._queue(true);
   }
 
+  _places() {
+    const c = this._config;
+    if (Array.isArray(c.places) && c.places.length) return c.places;
+    return c.auto_places ? this._autoPlaces || [] : [];
+  }
+
+  async _loadPlaces() {
+    const c = this._config;
+    const home = this._home();
+    if (!home || !c.auto_places || (Array.isArray(c.places) && c.places.length)) return;
+    const km = Math.min(200, Math.max(20, Number(c.radar_km) || 80)) * 0.72;
+    const key = `ha-weather-card.places:${home.lat.toFixed(2)},${home.lon.toFixed(2)},${Math.round(km)}`;
+    try {
+      const hit = JSON.parse(localStorage.getItem(key) || 'null');
+      if (hit && Date.now() - hit.t < 30 * 86400000 && Array.isArray(hit.p)) {
+        this._autoPlaces = hit.p;
+        this._queue(true);
+        return;
+      }
+    } catch (e) { /* kein Zwischenspeicher */ }
+    try {
+      const p = pickPlaces(await this._getJson(overpassUrl(home.lat, home.lon, km)), home, 8);
+      this._autoPlaces = p;
+      try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), p })); } catch (e) { /* egal */ }
+      this._queue(true);
+    } catch (e) {
+      /* ohne Ortsnamen weiter */
+    }
+  }
+
+  _lightning() {
+    if (!this._config.lightning) return null;
+    return lightning(this._hass.states, new Date(), this._home());
+  }
+
   // Open-Meteo-Wert zur Stunde t
   _omAt(t) {
     if (!Array.isArray(this._om)) return null;
@@ -541,7 +585,7 @@ class HaWeatherCard extends HTMLElement {
       tracked.map((id) => { const s = h.states[id]; return s ? s.last_updated : null; }),
       Math.floor(Date.now() / 60000), this._hourly && this._hourly.length, this._daily && this._daily.length,
       this._radar && this._radar.fetched, this._radarErr, this._rainDays, this._pTrend, dark,
-      this._om && this._om.length && this._om[0].t, this._air, this._rsrc, this._hmode, this._config.moon && h.states[this._config.moon] && h.states[this._config.moon].state,
+      this._om && this._om.length && this._om[0].t, this._air, this._rsrc, this._hmode, this._autoPlaces && this._autoPlaces.length, (() => { const l = this._lightning(); return l ? [l.count, Math.round(l.nearest)] : null; })(), this._st(this._config.indoor_humidity) && this._st(this._config.indoor_humidity).state, this._config.moon && h.states[this._config.moon] && h.states[this._config.moon].state,
     ]);
     if (sig === this._sig) return;
     this._sig = sig;
@@ -615,8 +659,31 @@ class HaWeatherCard extends HTMLElement {
       <div><div class="temp">${temp === null ? '–' : fmtNum(temp, 1)}<small>°</small></div>
       <div class="feel mu">${[feels === null ? '' : `gefühlt ${fmtNum(feels)}°`, esc(CONDITIONS[w.state] || '')].filter(Boolean).join(' · ')}</div></div>
       <div class="vr"></div>
-      <div class="head"><div class="hl">${esc(sum.headline)}</div><div class="sub mu">${esc(sum.sub)}</div></div>
+      <div class="head"><div class="hl">${esc(sum.headline)}</div><div class="sub mu">${esc(sum.sub)}</div>${this._hintChips(now, w, nowcast)}</div>
       ${rows.length ? `<div class="today">${rows.join('')}</div>` : ''}`;
+  }
+
+  _hintChips(now, w, nowcast) {
+    const c = this._config;
+    const list = [];
+    const l = this._lightning();
+    if (l) {
+      const where = l.nearest < 1.5 ? 'direkt hier' : `${fmtNum(l.nearest)} km entfernt`;
+      list.push({ tone: l.nearest < 15 ? 'bad' : 'warn', text: `Gewitter ${where}${l.trend < 0 ? ', zieht heran' : l.trend > 0 ? ', zieht ab' : ''}` });
+    }
+    if (c.hints) {
+      const inSt = (id) => { const s = this._st(id); return s ? num(s.state) : null; };
+      const bars = nowcast ? bars60(nowcast, now) : [];
+      list.push(...hints({
+        now, hourly: this._hourly,
+        outTemp: this._val('temperature', 'temperature'), outHum: this._val('humidity', 'humidity'),
+        inTemp: inSt(c.indoor_temperature), inHum: inSt(c.indoor_humidity),
+        rainingNow: (bars[0] && bars[0].mmh >= WET_MMH) || ['rainy', 'pouring', 'snowy', 'snowy-rainy', 'hail', 'lightning-rainy'].includes(w.state),
+      }));
+    }
+    if (!list.length) return '';
+    const ICONS = { bad: 'M13 2L4 14h6l-2 8 9-12h-6z', warn: 'M12 3l10 18H2z', good: 'M5 12l5 5 9-10', muted: 'M12 8v5M12 16v.5' };
+    return `<div class="chips">${list.slice(0, 3).map((h) => `<span class="chip ${h.tone}"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[h.tone] || ICONS.muted}" fill="${h.tone === 'good' || h.tone === 'muted' ? 'none' : 'currentColor'}" stroke="currentColor" stroke-width="${h.tone === 'good' ? 3 : 2}" stroke-linecap="round" stroke-linejoin="round"/></svg>${esc(h.text)}</span>`).join('')}</div>`;
   }
 
   _renderMinutes(now, nowcast) {
@@ -1016,7 +1083,8 @@ class HaWeatherCard extends HTMLElement {
 
   _overlayKey() {
     const home = this._home();
-    return JSON.stringify([home, this._config.places, this._config.lines, this._radar && this._radar.w]);
+    const l = this._lightning();
+    return JSON.stringify([home, this._places(), this._config.lines, this._radar && this._radar.w, l && l.strikes.map((x) => [x.lat, x.lon, Math.round(x.age / 5)])]);
   }
 
   _overlay(r) {
@@ -1034,13 +1102,20 @@ class HaWeatherCard extends HTMLElement {
       const pts = (Array.isArray(ln && ln.points) ? ln.points : []).filter(ok).map((p) => xy(p.lat ?? p[0], p.lon ?? p[1]).map((v) => v.toFixed(1)).join(','));
       return pts.length > 1 ? `<polyline points="${pts.join(' ')}" fill="none" stroke="var(--rain)" stroke-opacity=".5" stroke-width="${num(ln.width) ?? 0.9}" stroke-linejoin="round" stroke-linecap="round"/>` : '';
     }).join('');
-    const places = (Array.isArray(this._config.places) ? this._config.places : []).filter(ok).map((p) => {
+    const places = this._places().filter(ok).map((p) => {
       const [x, y] = xy(p.lat, p.lon);
       if (x < 1 || y < 1 || x > r.w - 1 || y > r.h - 1) return '';
       const right = x > r.w * 0.75;
       return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r=".7" fill="var(--text)"/><text x="${(x + (right ? -1.4 : 1.4)).toFixed(1)}" y="${(y + 0.7).toFixed(1)}" text-anchor="${right ? 'end' : 'start'}" paint-order="stroke" stroke="var(--map)" stroke-width=".5">${esc(p.name)}</text>`;
     }).join('');
-    return `<svg viewBox="0 0 ${r.w} ${r.h}" aria-hidden="true">${rings}${lines}${places}
+    const lt = this._lightning();
+    const bolts = lt ? lt.strikes.map((b) => {
+      const [x, y] = xy(b.lat, b.lon);
+      if (x < 0 || y < 0 || x > r.w || y > r.h) return '';
+      const op = Math.max(0.35, 1 - b.age / 60).toFixed(2);
+      return `<path d="M${(x + 0.3).toFixed(1)} ${(y - 1.6).toFixed(1)}l-1.2 1.8h1l-0.5 1.4 1.6-2h-1l0.6-1.2z" fill="#F2B544" stroke="#0F1418" stroke-width=".15" opacity="${op}"/>`;
+    }).join('') : '';
+    return `<svg viewBox="0 0 ${r.w} ${r.h}" aria-hidden="true">${rings}${lines}${places}${bolts}
       <text x="2" y="4" style="font-size:2.2px;font-weight:700;fill:var(--muted)">N ↑</text>
       <circle cx="${hx.toFixed(1)}" cy="${hy.toFixed(1)}" r="1.5" fill="var(--temp)" stroke="var(--card)" stroke-width=".6"/>
       ${this._config.home_label ? `<text x="${(hx + 2.2).toFixed(1)}" y="${(hy - 1.6).toFixed(1)}" style="font-weight:700" paint-order="stroke" stroke="var(--map)" stroke-width=".5">${esc(this._config.home_label)}</text>` : ''}</svg>`;
@@ -1111,11 +1186,97 @@ class HaWeatherCard extends HTMLElement {
     }
   }
 
+  static getConfigElement() {
+    return document.createElement('ha-weather-card-editor');
+  }
+
   static getStubConfig(hass) {
     const entity = Object.keys((hass && hass.states) || {}).find((e) => e.startsWith('weather.'));
     return { entity: entity || 'weather.home' };
   }
 }
+
+// ---------- Grafischer Editor ----------
+
+const ENT = (domain, extra = {}) => ({ entity: { domain, ...extra } });
+const EDITOR_SCHEMA = [
+  { name: 'entity', required: true, selector: ENT('weather') },
+  { type: 'grid', name: '', schema: [
+    { name: 'theme', selector: { select: { mode: 'dropdown', options: [{ value: 'light', label: 'Hell' }, { value: 'dark', label: 'Dunkel' }, { value: 'auto', label: 'Wie Home Assistant' }] } } },
+    { name: 'radar_source', selector: { select: { mode: 'dropdown', options: [{ value: 'wetteronline', label: 'WetterOnline' }, { value: 'dwd', label: 'DWD' }] } } },
+    { name: 'radar_km', selector: { number: { min: 20, max: 200, step: 10, unit_of_measurement: 'km', mode: 'slider' } } },
+    { name: 'home_label', selector: { text: {} } },
+    { name: 'days', selector: { number: { min: 3, max: 7, mode: 'box' } } },
+    { name: 'tiles', selector: { number: { min: 3, max: 8, mode: 'box' } } },
+  ] },
+  { type: 'expandable', name: 'sensoren', flatten: true, title: 'Sensoren (leer = automatisch)', schema: [
+    { type: 'grid', name: '', schema: [
+      { name: 'temperature', selector: ENT('sensor', { device_class: 'temperature' }) },
+      { name: 'feels_like', selector: ENT('sensor', { device_class: 'temperature' }) },
+      { name: 'humidity', selector: ENT('sensor', { device_class: 'humidity' }) },
+      { name: 'pressure', selector: ENT('sensor') },
+      { name: 'wind_speed', selector: ENT('sensor') },
+      { name: 'wind_gust', selector: ENT('sensor') },
+      { name: 'uv_index', selector: ENT('sensor') },
+      { name: 'rain_sensor', selector: ENT('sensor') },
+      { name: 'warnings', selector: ENT('sensor') },
+      { name: 'moon', selector: ENT('sensor') },
+      { name: 'indoor_temperature', selector: ENT('sensor', { device_class: 'temperature' }) },
+      { name: 'indoor_humidity', selector: ENT('sensor', { device_class: 'humidity' }) },
+    ] },
+  ] },
+  { type: 'expandable', name: 'dienste', flatten: true, title: 'Dienste und Hinweise', schema: [
+    { type: 'grid', name: '', schema: [
+      { name: 'radar', selector: { boolean: {} } },
+      { name: 'open_meteo', selector: { boolean: {} } },
+      { name: 'pollen', selector: { boolean: {} } },
+      { name: 'auto_places', selector: { boolean: {} } },
+      { name: 'hints', selector: { boolean: {} } },
+      { name: 'lightning', selector: { boolean: {} } },
+      { name: 'auto_sensors', selector: { boolean: {} } },
+    ] },
+  ] },
+];
+const EDITOR_LABELS = {
+  entity: 'Wetter-Entität', theme: 'Farbschema', radar_source: 'Radar beim Start', radar_km: 'Radarausschnitt', home_label: 'Name des eigenen Standorts',
+  days: 'Tage in der Vorschau', tiles: 'Kacheln unten', temperature: 'Temperatur', feels_like: 'Gefühlte Temperatur', humidity: 'Luftfeuchte',
+  pressure: 'Luftdruck', wind_speed: 'Wind', wind_gust: 'Böen', uv_index: 'UV-Index', rain_sensor: 'Regen (mm/h, für 7 Tage)', warnings: 'DWD-Warnungen',
+  moon: 'Mondphase', indoor_temperature: 'Temperatur drinnen (für Lüften)', indoor_humidity: 'Luftfeuchte drinnen (für Lüften)',
+  radar: 'Radar und Minutenregen', open_meteo: 'Open-Meteo (Wind, UV, Pollen)', pollen: 'Pollen und Luft', auto_places: 'Orte im Radar automatisch',
+  hints: 'Alltagshinweise (Glätte, Wäsche, Lüften)', lightning: 'Gewitter aus Blitzortung', auto_sensors: 'OpenWeatherMap-Sensoren automatisch finden',
+};
+const EDITOR_DEFAULTS = { theme: 'light', radar_source: 'wetteronline', radar_km: 80, days: 5, tiles: 6, radar: true, open_meteo: true, pollen: true, auto_places: true, hints: true, lightning: true, auto_sensors: true };
+
+class HaWeatherCardEditor extends HTMLElement {
+  setConfig(config) {
+    this._config = { ...config };
+    this._render();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (this._form) this._form.hass = hass;
+  }
+
+  _render() {
+    if (!this._form) {
+      this._form = document.createElement('ha-form');
+      this._form.computeLabel = (s) => EDITOR_LABELS[s.name] || s.name;
+      this._form.addEventListener('value-changed', (ev) => {
+        const v = { ...ev.detail.value };
+        for (const k of Object.keys(v)) if (v[k] === '' || v[k] === undefined || v[k] === null) delete v[k];
+        this._config = v;
+        this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: v }, bubbles: true, composed: true }));
+      });
+      this.appendChild(this._form);
+    }
+    this._form.hass = this._hass;
+    this._form.schema = EDITOR_SCHEMA;
+    this._form.data = { ...EDITOR_DEFAULTS, ...this._config };
+  }
+}
+
+if (!customElements.get('ha-weather-card-editor')) customElements.define('ha-weather-card-editor', HaWeatherCardEditor);
 
 if (!customElements.get('ha-weather-card')) {
   customElements.define('ha-weather-card', HaWeatherCard);

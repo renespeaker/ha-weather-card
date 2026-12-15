@@ -238,3 +238,53 @@ test('Mondphase', () => {
   assert.deepEqual(moonShape('first_quarter'), { lit: 0.5, waxing: true });
   assert.equal(moonShape('x'), null);
 });
+
+import { pickPlaces, absHumidity, hints, lightning, distKm } from '../src/logic.js';
+
+test('Orte aus OpenStreetMap auswählen', () => {
+  const home = { lat: 50.75, lon: 7.14 };
+  const p = pickPlaces({ elements: [
+    { lat: 50.7374, lon: 7.0982, tags: { name: 'Bonn', place: 'city', population: '330000' } },
+    { lat: 50.9375, lon: 6.9603, tags: { name: 'Köln', place: 'city', population: '1080000' } },
+    { lat: 50.7998, lon: 7.2075, tags: { name: 'Siegburg', place: 'town', population: '41000' } },
+    { lat: 50.752, lon: 7.141, tags: { name: 'Vilich', place: 'town' } },
+    { lat: 50.94, lon: 6.965, tags: { name: 'Köln-Mitte', place: 'town' } },
+  ] }, home);
+  assert.deepEqual(p.map((x) => x.name), ['Köln', 'Siegburg']);
+  assert.ok(Math.abs(distKm(50.7374, 7.0982, 50.9375, 6.9603) - 24.4) < 1);
+});
+
+test('Absolute Feuchte', () => {
+  assert.ok(Math.abs(absHumidity(20, 50) - 8.6) < 0.2);
+  assert.equal(absHumidity(null, 50), null);
+});
+
+const hh = (start, temps, mm = []) => temps.map((t, i) => ({ datetime: new Date(new Date(start).getTime() + i * 3600000).toISOString(), temperature: t, precipitation: mm[i] ?? 0, precipitation_probability: mm[i] ? 80 : 5 }));
+
+test('Hinweis Glätte und Frost', () => {
+  const eve = new Date('2026-12-15T20:10:00+01:00');
+  const h1 = hints({ now: eve, hourly: hh('2026-12-15T20:00:00+01:00', [3, 2, 1, 0, -1, -1, -1, -1, -1, 0, 1, 1, 2], [0, 0.3]), outHum: 85 });
+  assert.equal(h1[0].kind, 'ice');
+  const h2 = hints({ now: eve, hourly: hh('2026-12-15T20:00:00+01:00', [3, 2, 1, 0, -2, -2, -2, -2, -2, -1, 0, 1, 2]), outHum: 70 });
+  assert.equal(h2[0].kind, 'frost');
+});
+
+test('Hinweis Wäsche und Lüften', () => {
+  const noon = new Date('2026-06-15T11:10:00+02:00');
+  const h = hints({ now: noon, hourly: hh('2026-06-15T11:00:00+02:00', [20, 21, 22, 22, 21]), outTemp: 21, outHum: 50, inTemp: 22, inHum: 65 });
+  assert.deepEqual(h.map((x) => x.kind), ['laundry', 'air']);
+  const wet = hints({ now: noon, hourly: hh('2026-06-15T11:00:00+02:00', [20, 21, 22, 22], [0, 0.5]), outTemp: 21, outHum: 50 });
+  assert.equal(wet.length, 0);
+});
+
+test('Gewitter aus Blitzortung', () => {
+  const home = { lat: 50.75, lon: 7.14 };
+  const t = (min) => new Date(now.getTime() - min * 60000).toISOString();
+  const g = (id, lat, min) => [`geo_location.lightning_strike_${id}`, { state: '0', attributes: { source: 'blitzortung', latitude: lat, longitude: 7.14, publication_date: t(min) } }];
+  const states = Object.fromEntries([g(1, 51.0, 25), g(2, 50.99, 20), g(3, 50.85, 5), g(4, 50.84, 2), g(5, 52, 90), ['sensor.x', { state: '1', attributes: {} }]]);
+  const l = lightning(states, now, home);
+  assert.equal(l.count, 4);
+  assert.equal(l.trend, -1);
+  assert.ok(l.nearest > 9 && l.nearest < 11);
+  assert.equal(lightning({}, now, home), null);
+});

@@ -455,3 +455,121 @@ export function moonShape(phase) {
   if (i < 0) return null;
   return { lit: [0, 0.25, 0.5, 0.75, 1, 0.75, 0.5, 0.25][i], waxing: i > 0 && i < 4 };
 }
+
+// ---------- Orte, Alltagshinweise, Gewitter ----------
+
+export function distKm(lat1, lon1, lat2, lon2) {
+  const r = Math.PI / 180;
+  const a = Math.sin(((lat2 - lat1) * r) / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(((lon2 - lon1) * r) / 2) ** 2;
+  return 12742 * Math.asin(Math.sqrt(a));
+}
+
+export function overpassUrl(lat, lon, km) {
+  const q = `[out:json][timeout:20];node(around:${Math.round(km * 1000)},${Number(lat).toFixed(4)},${Number(lon).toFixed(4)})[place~"^(city|town)$"];out tags center;`;
+  return `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(q)}`;
+}
+
+// Größere Orte um den Standort: Städte vor Kleinstädten, dann nach Einwohnern; zu nahe Orte fallen weg.
+export function pickPlaces(json, home, max = 8, minKm = 4) {
+  const els = (json && json.elements) || [];
+  const list = els
+    .map((e) => ({
+      name: (e.tags && (e.tags['name:de'] || e.tags.name)) || '',
+      lat: e.lat ?? (e.center && e.center.lat),
+      lon: e.lon ?? (e.center && e.center.lon),
+      city: e.tags && e.tags.place === 'city',
+      pop: Number(String((e.tags && e.tags.population) || '0').replace(/\D/g, '')) || 0,
+    }))
+    .filter((p) => p.name && typeof p.lat === 'number' && typeof p.lon === 'number')
+    .sort((a, b) => Number(b.city) - Number(a.city) || b.pop - a.pop);
+  const out = [];
+  for (const p of list) {
+    if (distKm(home.lat, home.lon, p.lat, p.lon) < minKm) continue;
+    if (out.some((q) => distKm(q.lat, q.lon, p.lat, p.lon) < 8)) continue; // keine Beschriftungen übereinander
+    out.push({ name: p.name, lat: p.lat, lon: p.lon });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+// Absolute Luftfeuchte in g/m³
+export function absHumidity(t, rh) {
+  const T = Number(t);
+  const RH = Number(rh);
+  if ([t, rh].some((v) => v === null || v === undefined) || Number.isNaN(T) || Number.isNaN(RH)) return null;
+  return (6.112 * Math.exp((17.67 * T) / (T + 243.5)) * RH * 2.1674) / (273.15 + T);
+}
+
+// Hinweise für den Alltag. hourly: Vorhersage aus Home Assistant.
+export function hints({ now, hourly, outTemp, outHum, inTemp, inHum, rainingNow }) {
+  const out = [];
+  const t0 = now.getTime();
+  const hrs = (hourly || [])
+    .map((h) => ({ t: new Date(h.datetime).getTime(), temp: Number(h.temperature), mm: Number(h.precipitation) || 0, prob: Number(h.precipitation_probability) }))
+    .filter((h) => !Number.isNaN(h.t) && h.t + 3600000 > t0)
+    .sort((a, b) => a.t - b.t);
+  const hour = now.getHours();
+
+  // Glätte und Frost bis morgen früh
+  if (hour >= 14 || hour < 8) {
+    const end = new Date(now);
+    if (hour >= 14) end.setDate(end.getDate() + 1);
+    end.setHours(9, 0, 0, 0);
+    const win = hrs.filter((h) => h.t <= end.getTime() && !Number.isNaN(h.temp));
+    if (win.length) {
+      const min = Math.min(...win.map((h) => h.temp));
+      const wet = win.some((h) => h.mm >= 0.1) || (outHum !== null && outHum >= 90);
+      if (min <= 1 && wet) out.push({ kind: 'ice', tone: 'warn', text: `Glättegefahr bis morgen früh (bis ${Math.round(min)}°)` });
+      else if (min <= 0) out.push({ kind: 'frost', tone: 'warn', text: `Frost heute Nacht, ${Math.round(min)}° – Auto freikratzen` });
+    }
+  }
+
+  // Wäsche draußen trocknen
+  if (hour >= 8 && hour < 16 && !rainingNow) {
+    const next = hrs.slice(0, 4);
+    const dry = next.length >= 3 && next.every((h) => h.mm < 0.1 && (Number.isNaN(h.prob) || h.prob < 30));
+    const warm = next.length && Math.min(...next.map((h) => h.temp)) >= 8;
+    if (dry && warm && (outHum === null || outHum < 80)) out.push({ kind: 'laundry', tone: 'good', text: 'Wäsche trocknet draußen' });
+  }
+
+  // Lüften: draußen absolut trockener als drinnen
+  const aIn = absHumidity(inTemp, inHum);
+  const aOut = absHumidity(outTemp, outHum);
+  if (aIn !== null && aOut !== null && !rainingNow) {
+    if (aOut <= aIn - 1.5) out.push({ kind: 'air', tone: 'good', text: `Gutes Lüftungswetter (drinnen ${Math.round(inHum)} %)` });
+    else if (aOut > aIn + 0.5 && Number(inHum) >= 55) out.push({ kind: 'air', tone: 'muted', text: 'Lieber nicht lüften, draußen feuchter' });
+  }
+  return out;
+}
+
+// Blitze aus der Integration „Blitzortung“ (geo_location-Entitäten mit Koordinaten).
+export function lightning(states, now, home, maxMin = 60) {
+  if (!states || !home) return null;
+  const t0 = now.getTime();
+  const strikes = [];
+  for (const [id, s] of Object.entries(states)) {
+    if (!id.startsWith('geo_location.')) continue;
+    const a = s.attributes || {};
+    const src = String(a.source || '').toLowerCase();
+    if (src && !src.includes('blitzortung') && !id.includes('lightning')) continue;
+    if (!src && !id.includes('lightning')) continue;
+    const lat = Number(a.latitude);
+    const lon = Number(a.longitude);
+    if (Number.isNaN(lat) || Number.isNaN(lon)) continue;
+    const t = new Date(a.publication_date || s.last_changed || s.last_updated).getTime();
+    const age = Number.isNaN(t) ? 0 : (t0 - t) / 60000;
+    if (age > maxMin) continue;
+    strikes.push({ lat, lon, age, dist: distKm(home.lat, home.lon, lat, lon) });
+  }
+  if (!strikes.length) return null;
+  const nearest = Math.min(...strikes.map((s) => s.dist));
+  const recent = strikes.filter((s) => s.age <= 10);
+  const older = strikes.filter((s) => s.age > 10 && s.age <= 30);
+  const mean = (l) => l.reduce((x, s) => x + s.dist, 0) / l.length;
+  let trend = 0;
+  if (recent.length >= 2 && older.length >= 2) {
+    const d = mean(recent) - mean(older);
+    trend = d <= -3 ? -1 : d >= 3 ? 1 : 0;
+  }
+  return { strikes, nearest, count: strikes.length, recent: recent.length, trend };
+}
