@@ -354,3 +354,104 @@ export function tempColor(t) {
   }
   return `rgb(${TSTOPS[TSTOPS.length - 1][1].join(',')})`;
 }
+
+// ---------- Weitere Dienste: WetterOnline, Open-Meteo, Pollen, Mond ----------
+
+// WetterOnline bietet keine Daten-Schnittstelle, aber ein einbettbares Radar.
+export function woRadarUrl(lat, lon) {
+  return `https://radar.wo-cloud.com/mobile/wr/compact?wrx=${Number(lat).toFixed(3)},${Number(lon).toFixed(3)}&wrm=`;
+}
+
+export function openMeteoUrls(lat, lon) {
+  const ll = `latitude=${Number(lat).toFixed(3)}&longitude=${Number(lon).toFixed(3)}`;
+  return {
+    forecast: `https://api.open-meteo.com/v1/forecast?${ll}&hourly=temperature_2m,precipitation,precipitation_probability,wind_speed_10m,wind_gusts_10m,wind_direction_10m,uv_index&forecast_hours=26&past_hours=1&timeformat=unixtime&wind_speed_unit=kmh`,
+    air: `https://air-quality-api.open-meteo.com/v1/air-quality?${ll}&current=european_aqi,pm2_5,pm10,alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,ragweed_pollen&hourly=alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,ragweed_pollen&forecast_days=3&timeformat=unixtime`,
+  };
+}
+
+// Open-Meteo-Stundenwerte in Liste umbauen: [{t, temp, mm, prob, wind, gust, dir, uv}]
+export function parseOmHourly(json) {
+  const h = json && json.hourly;
+  if (!h || !Array.isArray(h.time)) return null;
+  const v = (k, i) => (Array.isArray(h[k]) && typeof h[k][i] === 'number' ? h[k][i] : null);
+  return h.time.map((s, i) => ({
+    t: s * 1000, temp: v('temperature_2m', i), mm: v('precipitation', i), prob: v('precipitation_probability', i),
+    wind: v('wind_speed_10m', i), gust: v('wind_gusts_10m', i), dir: v('wind_direction_10m', i), uv: v('uv_index', i),
+  }));
+}
+
+export const POLLEN = [
+  { key: 'alder', name: 'Erle', limits: [1, 15, 90] },
+  { key: 'birch', name: 'Birke', limits: [1, 15, 90] },
+  { key: 'grass', name: 'Gräser', limits: [1, 20, 50] },
+  { key: 'mugwort', name: 'Beifuß', limits: [1, 10, 50] },
+  { key: 'ragweed', name: 'Ambrosia', limits: [1, 10, 50] },
+];
+export const LEVELS = ['keine', 'gering', 'mittel', 'hoch'];
+
+export function pollenLevel(grains, limits) {
+  const g = Number(grains);
+  if (grains === null || grains === undefined || Number.isNaN(g)) return null;
+  if (g < limits[0]) return 0;
+  if (g < limits[1]) return 1;
+  if (g < limits[2]) return 2;
+  return 3;
+}
+
+// Pollen und Luftqualität aus Open-Meteo: je Art Stufe jetzt und Höchststufe morgen.
+export function parseAir(json, now) {
+  if (!json) return null;
+  const cur = json.current || {};
+  const h = json.hourly || {};
+  const t = Array.isArray(h.time) ? h.time.map((s) => s * 1000) : [];
+  const tStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+  const tEnd = tStart + 86400000;
+  const pollen = POLLEN.map((p) => {
+    const arr = h[`${p.key}_pollen`] || [];
+    const tomorrow = t.map((x, i) => (x >= tStart && x < tEnd ? arr[i] : null)).filter((x) => typeof x === 'number');
+    return {
+      name: p.name,
+      now: pollenLevel(cur[`${p.key}_pollen`], p.limits),
+      tomorrow: tomorrow.length ? pollenLevel(Math.max(...tomorrow), p.limits) : null,
+    };
+  }).filter((p) => p.now !== null || p.tomorrow !== null);
+  const aqi = typeof cur.european_aqi === 'number' ? cur.european_aqi : null;
+  return { pollen, aqi, pm25: cur.pm2_5 ?? null, pm10: cur.pm10 ?? null };
+}
+
+export function aqiLevel(aqi) {
+  if (aqi === null || aqi === undefined) return null;
+  const bands = [[20, 'gut'], [40, 'ordentlich'], [60, 'mäßig'], [80, 'schlecht'], [100, 'sehr schlecht'], [Infinity, 'extrem schlecht']];
+  const i = bands.findIndex((b) => aqi < b[0]);
+  return { step: i, name: bands[i][1] };
+}
+
+// Sensoren der Integration „DWD Pollenflug“ (Werte 0 bis 3 in halben Schritten).
+const DWD_POLLEN = { erle: 'Erle', hasel: 'Hasel', esche: 'Esche', birke: 'Birke', graeser: 'Gräser', roggen: 'Roggen', beifuss: 'Beifuß', ambrosia: 'Ambrosia' };
+export function dwdPollen(states, prefix = 'sensor.pollenflug_') {
+  const out = [];
+  for (const [id, s] of Object.entries(states || {})) {
+    if (!id.startsWith(prefix)) continue;
+    const word = id.slice(prefix.length).split('_')[0];
+    if (!DWD_POLLEN[word]) continue;
+    const v = Number(s.state);
+    if (Number.isNaN(v)) continue;
+    const tm = Number(s.attributes && (s.attributes.state_tomorrow ?? s.attributes.tomorrow));
+    const lvl = (x) => (x <= 0 ? 0 : x <= 1 ? 1 : x <= 2 ? 2 : 3);
+    out.push({ name: DWD_POLLEN[word], now: lvl(v), tomorrow: Number.isNaN(tm) ? null : lvl(tm) });
+  }
+  return out;
+}
+
+export const MOON = {
+  new_moon: 'Neumond', waxing_crescent: 'zunehmende Sichel', first_quarter: 'erstes Viertel', waxing_gibbous: 'zunehmender Mond',
+  full_moon: 'Vollmond', waning_gibbous: 'abnehmender Mond', last_quarter: 'letztes Viertel', waning_crescent: 'abnehmende Sichel',
+};
+// Beleuchteter Anteil 0..1 und zu-/abnehmend, für das Mondsymbol.
+export function moonShape(phase) {
+  const order = Object.keys(MOON);
+  const i = order.indexOf(phase);
+  if (i < 0) return null;
+  return { lit: [0, 0.25, 0.5, 0.75, 1, 0.75, 0.5, 0.25][i], waxing: i > 0 && i < 4 };
+}

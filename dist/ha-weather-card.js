@@ -357,8 +357,112 @@ function tempColor(t) {
   return `rgb(${TSTOPS[TSTOPS.length - 1][1].join(',')})`;
 }
 
+// ---------- Weitere Dienste: WetterOnline, Open-Meteo, Pollen, Mond ----------
 
-const VERSION = '0.2.0';
+// WetterOnline bietet keine Daten-Schnittstelle, aber ein einbettbares Radar.
+function woRadarUrl(lat, lon) {
+  return `https://radar.wo-cloud.com/mobile/wr/compact?wrx=${Number(lat).toFixed(3)},${Number(lon).toFixed(3)}&wrm=`;
+}
+
+function openMeteoUrls(lat, lon) {
+  const ll = `latitude=${Number(lat).toFixed(3)}&longitude=${Number(lon).toFixed(3)}`;
+  return {
+    forecast: `https://api.open-meteo.com/v1/forecast?${ll}&hourly=temperature_2m,precipitation,precipitation_probability,wind_speed_10m,wind_gusts_10m,wind_direction_10m,uv_index&forecast_hours=26&past_hours=1&timeformat=unixtime&wind_speed_unit=kmh`,
+    air: `https://air-quality-api.open-meteo.com/v1/air-quality?${ll}&current=european_aqi,pm2_5,pm10,alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,ragweed_pollen&hourly=alder_pollen,birch_pollen,grass_pollen,mugwort_pollen,ragweed_pollen&forecast_days=3&timeformat=unixtime`,
+  };
+}
+
+// Open-Meteo-Stundenwerte in Liste umbauen: [{t, temp, mm, prob, wind, gust, dir, uv}]
+function parseOmHourly(json) {
+  const h = json && json.hourly;
+  if (!h || !Array.isArray(h.time)) return null;
+  const v = (k, i) => (Array.isArray(h[k]) && typeof h[k][i] === 'number' ? h[k][i] : null);
+  return h.time.map((s, i) => ({
+    t: s * 1000, temp: v('temperature_2m', i), mm: v('precipitation', i), prob: v('precipitation_probability', i),
+    wind: v('wind_speed_10m', i), gust: v('wind_gusts_10m', i), dir: v('wind_direction_10m', i), uv: v('uv_index', i),
+  }));
+}
+
+const POLLEN = [
+  { key: 'alder', name: 'Erle', limits: [1, 15, 90] },
+  { key: 'birch', name: 'Birke', limits: [1, 15, 90] },
+  { key: 'grass', name: 'Gräser', limits: [1, 20, 50] },
+  { key: 'mugwort', name: 'Beifuß', limits: [1, 10, 50] },
+  { key: 'ragweed', name: 'Ambrosia', limits: [1, 10, 50] },
+];
+const LEVELS = ['keine', 'gering', 'mittel', 'hoch'];
+
+function pollenLevel(grains, limits) {
+  const g = Number(grains);
+  if (grains === null || grains === undefined || Number.isNaN(g)) return null;
+  if (g < limits[0]) return 0;
+  if (g < limits[1]) return 1;
+  if (g < limits[2]) return 2;
+  return 3;
+}
+
+// Pollen und Luftqualität aus Open-Meteo: je Art Stufe jetzt und Höchststufe morgen.
+function parseAir(json, now) {
+  if (!json) return null;
+  const cur = json.current || {};
+  const h = json.hourly || {};
+  const t = Array.isArray(h.time) ? h.time.map((s) => s * 1000) : [];
+  const tStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+  const tEnd = tStart + 86400000;
+  const pollen = POLLEN.map((p) => {
+    const arr = h[`${p.key}_pollen`] || [];
+    const tomorrow = t.map((x, i) => (x >= tStart && x < tEnd ? arr[i] : null)).filter((x) => typeof x === 'number');
+    return {
+      name: p.name,
+      now: pollenLevel(cur[`${p.key}_pollen`], p.limits),
+      tomorrow: tomorrow.length ? pollenLevel(Math.max(...tomorrow), p.limits) : null,
+    };
+  }).filter((p) => p.now !== null || p.tomorrow !== null);
+  const aqi = typeof cur.european_aqi === 'number' ? cur.european_aqi : null;
+  return { pollen, aqi, pm25: cur.pm2_5 ?? null, pm10: cur.pm10 ?? null };
+}
+
+function aqiLevel(aqi) {
+  if (aqi === null || aqi === undefined) return null;
+  const bands = [[20, 'gut'], [40, 'ordentlich'], [60, 'mäßig'], [80, 'schlecht'], [100, 'sehr schlecht'], [Infinity, 'extrem schlecht']];
+  const i = bands.findIndex((b) => aqi < b[0]);
+  return { step: i, name: bands[i][1] };
+}
+
+// Sensoren der Integration „DWD Pollenflug“ (Werte 0 bis 3 in halben Schritten).
+const DWD_POLLEN = { erle: 'Erle', hasel: 'Hasel', esche: 'Esche', birke: 'Birke', graeser: 'Gräser', roggen: 'Roggen', beifuss: 'Beifuß', ambrosia: 'Ambrosia' };
+function dwdPollen(states, prefix = 'sensor.pollenflug_') {
+  const out = [];
+  for (const [id, s] of Object.entries(states || {})) {
+    if (!id.startsWith(prefix)) continue;
+    const word = id.slice(prefix.length).split('_')[0];
+    if (!DWD_POLLEN[word]) continue;
+    const v = Number(s.state);
+    if (Number.isNaN(v)) continue;
+    const tm = Number(s.attributes && (s.attributes.state_tomorrow ?? s.attributes.tomorrow));
+    const lvl = (x) => (x <= 0 ? 0 : x <= 1 ? 1 : x <= 2 ? 2 : 3);
+    out.push({ name: DWD_POLLEN[word], now: lvl(v), tomorrow: Number.isNaN(tm) ? null : lvl(tm) });
+  }
+  return out;
+}
+
+const MOON = {
+  new_moon: 'Neumond', waxing_crescent: 'zunehmende Sichel', first_quarter: 'erstes Viertel', waxing_gibbous: 'zunehmender Mond',
+  full_moon: 'Vollmond', waning_gibbous: 'abnehmender Mond', last_quarter: 'letztes Viertel', waning_crescent: 'abnehmende Sichel',
+};
+// Beleuchteter Anteil 0..1 und zu-/abnehmend, für das Mondsymbol.
+function moonShape(phase) {
+  const order = Object.keys(MOON);
+  const i = order.indexOf(phase);
+  if (i < 0) return null;
+  return { lit: [0, 0.25, 0.5, 0.75, 1, 0.75, 0.5, 0.25][i], waxing: i > 0 && i < 4 };
+}
+
+
+const VERSION = '0.3.0';
+const OM_REFRESH_MS = 30 * 60000;
+const LVL_COLORS = ['var(--line)', '#8CCB6A', '#F2B544', '#E5533D'];
+const AQI_COLORS = ['#3FB27F', '#8CCB6A', '#F2C744', '#F08A3C', '#D64545', '#9B4DCA'];
 const DESIGN_W = 1280;
 const DESIGN_H = 1024;
 const RADAR_REFRESH_MS = 5 * 60000;
@@ -395,6 +499,13 @@ const sunG = (cx, cy, r) => {
 };
 const moonG = (cx, cy, r) =>
   `<path d="M${cx + r * 0.35} ${cy - r}a${r} ${r} 0 1 0 ${r * 0.65} ${r * 1.55}A${r * 0.85} ${r * 0.85} 0 0 1 ${cx + r * 0.35} ${cy - r}z" fill="var(--moon)"/>`;
+const moonPhaseG = (lit, waxing, c = 18, r = 13) => {
+  const base = `<circle cx="${c}" cy="${c}" r="${r}" fill="var(--inner)" stroke="var(--border)" stroke-width="1"/>`;
+  if (lit <= 0) return base;
+  if (lit >= 1) return `<circle cx="${c}" cy="${c}" r="${r}" fill="var(--moon)"/>`;
+  const rx = (r * Math.abs(1 - 2 * lit)).toFixed(2);
+  return `${base}<path d="M${c} ${c - r}A${r} ${r} 0 0 ${waxing ? 1 : 0} ${c} ${c + r}A${rx} ${r} 0 0 ${(lit > 0.5) === waxing ? 1 : 0} ${c} ${c - r}z" fill="var(--moon)"/>`;
+};
 const cloudG = (dark, dy = 0) => `<path d="${CLOUD}" transform="translate(0 ${dy})" fill="var(${dark ? '--cloud-dark' : '--cloud'})"/>`;
 const drops = (n) => {
   const xs = n === 3 ? [22, 33, 44] : [18, 26, 34, 42, 50];
@@ -432,63 +543,71 @@ const STYLE = `
 :host{display:block;position:relative;overflow:hidden;box-sizing:border-box;font-family:Inter,Roboto,system-ui,sans-serif;background:var(--bg);
   --bg:#F2F4F6;--card:#FFFFFF;--inner:#EEF1F4;--line:#D9DFE5;--text:#16202A;--muted:#55626E;--border:#B5C0CA;
   --accent:#F2B544;--accent-soft:#FFF4D6;--accent-text:#8A5800;--on-accent:#0F1418;--link:#0B63C5;--good:#1E9E7A;--warn:#C98A00;--bad:#D64545;
-  --rain:#3D8FE6;--rain-soft:rgba(61,143,230,.16);--temp:#E07B39;--sun:#F2B544;--moon:#A9B5C1;--cloud:#CBD3DB;--cloud-dark:#97A4B1;--snow:#FFFFFF;--map:#E6EBEF}
+  --rain:#3D8FE6;--rain-soft:rgba(61,143,230,.16);--temp:#E07B39;--sun:#F2B544;--moon:#B9C3CD;--cloud:#CBD3DB;--cloud-dark:#97A4B1;--snow:#FFFFFF;--map:#E6EBEF}
 :host([data-theme="dark"]){--bg:#0F1418;--card:#182028;--inner:#1F2933;--line:#26313B;--text:#E8EEF2;--muted:#9AA8B4;--border:#33414D;
   --accent-soft:#3A2F12;--accent-text:#F2B544;--link:#6CB6FF;--good:#5FD4B1;--warn:#F2B544;--bad:#FF6B6B;
   --rain:#6CB6FF;--rain-soft:rgba(108,182,255,.16);--temp:#FF9F5A;--moon:#E8EEF2;--cloud:#8896A3;--cloud-dark:#5E6B77;--snow:#E8EEF2;--map:#141B21}
 *{box-sizing:border-box}
 .stage{position:absolute;left:0;top:0;width:${DESIGN_W}px;height:${DESIGN_H}px;transform-origin:0 0;padding:16px;display:grid;gap:12px;
-  grid-template-columns:600px minmax(0,1fr);grid-template-rows:auto 180px minmax(0,1fr) 128px;
-  background:var(--bg);color:var(--text);font-size:15px;line-height:1.3}
+  grid-template-columns:600px minmax(0,1fr);grid-template-rows:auto 172px minmax(0,1fr) 116px;
+  background:var(--bg);color:var(--text);font-size:13px;line-height:1.3}
 .card{background:var(--card);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;min-width:0;min-height:0;overflow:hidden}
-h2{margin:0;font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+h2{margin:0;font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hd{display:flex;align-items:baseline;justify-content:space-between;gap:12px;min-width:0}
-.hd .mu{font-size:13px;white-space:nowrap}
+.hd{align-items:center;min-height:28px}
+.hd .mu{font-size:12px;white-space:nowrap}
+.tabs{display:flex;gap:6px;flex:none}
+button.tab{height:28px;padding:0 12px;border-radius:999px;font-weight:600;font-size:12px}
+button.tab.on{border-color:var(--text);background:var(--text);color:var(--card)}
 .mu{color:var(--muted)}
 .num{font-weight:700;font-variant-numeric:tabular-nums}
 .full{grid-column:1 / -1}
-#warn{grid-row:1}#now{grid-row:2}.radar,.col{grid-row:3}#sts{grid-row:4}
+#warn{grid-row:1}#now{grid-row:2}.col{grid-row:3}#sts{grid-row:4}
 .msg{flex:1;display:flex;align-items:center;justify-content:center;color:var(--muted);text-align:center}
-.warn{display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:12px;color:#0F1418;font-weight:700;font-size:17px}
+.warn{display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:12px;color:#0F1418;font-weight:700;font-size:15px}
 .warn .mu{color:inherit;opacity:.8;font-weight:500}
 .warn svg{flex:none}
 .hero{flex-direction:row;align-items:center;gap:20px;padding:14px 20px}
 .hero .wx{flex:none}
-.temp{font-size:92px;font-weight:700;letter-spacing:-4px;line-height:.95;font-variant-numeric:tabular-nums;white-space:nowrap}
+.temp{font-size:88px;font-weight:700;letter-spacing:-4px;line-height:.95;font-variant-numeric:tabular-nums;white-space:nowrap}
 .temp small{font-size:44px;letter-spacing:0;vertical-align:top;margin-left:2px}
-.feel{font-size:17px;margin-top:6px;white-space:nowrap}
+.feel{font-size:15px;margin-top:6px;white-space:nowrap}
 .vr{align-self:stretch;width:1px;background:var(--line);flex:none}
 .head{flex:1;min-width:0}
-.hl{font-size:34px;font-weight:700;line-height:1.15;letter-spacing:-.5px}
-.sub{font-size:18px;margin-top:6px}
+.hl{font-size:30px;font-weight:700;line-height:1.15;letter-spacing:-.5px}
+.sub{font-size:15px;margin-top:6px}
 .today{flex:none;width:280px;align-self:stretch;background:var(--inner);border-radius:10px;padding:12px 14px;display:flex;flex-direction:column;justify-content:space-between}
-.today .r{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:16px}
-.today .big{font-size:22px}
+.today .r{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:14px}
+.today .big{font-size:20px}
 .col{display:flex;flex-direction:column;gap:12px;min-height:0;min-width:0}
-.rain60{height:140px;flex:none}
-.days{height:262px;flex:none}
-.haswarn{grid-template-rows:auto 150px minmax(0,1fr) 128px}.haswarn .temp{font-size:80px}.haswarn .hero>.wx{width:104px;height:104px}.haswarn .hl{font-size:30px}
+.rain60{height:116px;flex:none}
+.days{height:254px;flex:none}
+.pol{height:150px;flex:none}
+.haswarn{grid-template-rows:auto 148px minmax(0,1fr) 116px}.haswarn .temp{font-size:76px}.haswarn .hero>.wx{width:104px;height:104px}.haswarn .hl{font-size:26px}.haswarn .pol{height:132px}.haswarn .days{height:226px}.haswarn .rain60{height:110px}
 .grow{flex:1}
 svg.ch{display:block;width:100%;flex:1;min-height:0;overflow:visible}
-svg.ch text{font-family:inherit;font-size:12px;fill:var(--muted)}
-svg.ch .t{fill:var(--text);font-weight:700;font-size:14px}
+svg.ch text{font-family:inherit;font-size:11px;fill:var(--muted)}
+svg.ch .t{fill:var(--text);font-weight:700;font-size:13px}
 svg.ch .p{fill:var(--rain);font-weight:700}
-.dl{display:grid;grid-template-columns:52px 34px 120px 34px minmax(0,1fr) 34px;align-items:center;gap:10px;font-size:16px;flex:1}
+.dl{display:grid;grid-template-columns:48px 32px 118px 32px minmax(0,1fr) 32px;align-items:center;gap:10px;font-size:14px;flex:1}
 .dl .r{text-align:right}
-.dl .pr{font-size:13px;white-space:nowrap}
+.dl .pr{font-size:12px;white-space:nowrap}
 .trk{height:8px;border-radius:4px;background:var(--inner);position:relative}
 .trk i{position:absolute;top:0;bottom:0;border-radius:4px;min-width:8px}
 .radar{gap:10px}
 .rbox{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
 .rsq{position:relative;height:100%;aspect-ratio:1;max-width:100%;border-radius:10px;overflow:hidden;background:var(--map)}
 .rsq canvas,.rsq svg{position:absolute;inset:0;width:100%;height:100%}
+.rsq.wo{aspect-ratio:auto;width:100%}
+.rsq iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.src{position:absolute;right:8px;bottom:8px;padding:2px 8px;border-radius:999px;background:var(--card);font-size:11px;color:var(--muted)}
 .rsq text{font-family:inherit;font-size:1.9px;fill:var(--text)}
 .rsq .ring{font-size:1.5px;fill:var(--muted)}
-.lg{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.lg{position:absolute;left:8px;bottom:8px;display:flex;align-items:center;gap:5px;padding:3px 8px;border-radius:999px;background:var(--card);font-size:11px;color:var(--muted)}
 .lg i{width:14px;height:10px;border-radius:2px;display:inline-block}
-.ctl{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--muted);flex:none}
+.ctl{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--muted);flex:none}
 .ctl[hidden]{display:none}
-.ctl b{color:var(--text);min-width:46px;text-align:center;font-size:15px}
+.ctl b{color:var(--text);min-width:46px;text-align:center;font-size:14px}
 button{font:inherit;cursor:pointer;color:var(--text);background:transparent;border:1px solid var(--border);border-radius:10px}
 button.sq{width:46px;height:44px;display:flex;align-items:center;justify-content:center;flex:none}
 button:active{opacity:.7}
@@ -496,9 +615,9 @@ input[type=range]{flex:1;min-width:0;accent-color:var(--rain);height:28px}
 .tiles{display:grid;gap:12px;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr)}
 .tile{flex-direction:row;align-items:center;gap:10px;padding:12px 14px}
 .tile .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
-.tile .v{font-size:26px;font-weight:700;line-height:1.05;white-space:nowrap;font-variant-numeric:tabular-nums}
-.tile .v small{font-size:15px;font-weight:500;color:var(--muted);margin-left:3px}
-.tile .s{font-size:13px;color:var(--muted);line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.tile .v{font-size:24px;font-weight:700;line-height:1.05;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tile .v small{font-size:13px;font-weight:500;color:var(--muted);margin-left:3px}
+.tile .s{font-size:12px;color:var(--muted);line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .tile .gfx{flex:none}
 .meter{height:6px;border-radius:3px;background:var(--inner);position:relative;overflow:hidden;margin-top:2px}
 .meter i{position:absolute;left:0;top:0;bottom:0;border-radius:3px}
@@ -506,6 +625,16 @@ input[type=range]{flex:1;min-width:0;accent-color:var(--rain);height:28px}
 .seg i{flex:1;height:6px;border-radius:3px;opacity:.25}
 .seg i.on{opacity:1}
 ha-icon{--mdc-icon-size:34px;color:var(--muted)}
+.pg{flex:1;min-height:0;display:flex;gap:12px}
+.aqi{flex:none;width:150px;background:var(--inner);border-radius:10px;padding:8px 12px;display:flex;flex-direction:column;justify-content:center;gap:3px}
+.aqi .v{font-size:24px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}
+.aqi .v small{font-size:13px;font-weight:600;margin-left:4px}
+.aqi .s{font-size:11px;color:var(--muted)}
+.pl{flex:1;min-width:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
+.pi{background:var(--inner);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;justify-content:center;gap:5px;min-width:0}
+.pi b{font-size:13px}
+.pi .seg i{height:7px}
+.pi .s{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 `;
 
 const PLAY = '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>';
@@ -539,6 +668,10 @@ class HaWeatherCard extends HTMLElement {
       auto_sensors: true,
       sensor_prefix: 'sensor.openweathermap_',
       radar: true,
+      radar_source: 'wetteronline',
+      open_meteo: true,
+      pollen: true,
+      moon: 'sensor.moon_phase',
       radar_km: 80,
       radar_url: 'https://api.brightsky.dev/radar',
       places: [],
@@ -579,15 +712,39 @@ class HaWeatherCard extends HTMLElement {
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="stage">
       <div class="warn full" id="warn" hidden></div>
       <div class="card hero full" id="now"></div>
-      <div class="card radar"><div class="hd"><h2 id="rttl">Radar</h2><span class="lg" id="rlg"></span></div><div class="rbox" id="rbox"></div>
+      <div class="col"><div class="card radar grow"><div class="hd"><h2 id="rttl">Radar</h2><div class="tabs" id="rtabs"></div></div><div class="rbox" id="rbox"></div>
         <div class="ctl" id="ctl" hidden><button class="sq" id="play" aria-label="Radar abspielen">${PLAY}</button><span id="t0"></span><input id="sl" type="range" min="0" max="0" step="1" aria-label="Zeitpunkt des Radarbilds"><span id="t1"></span><b id="tc"></b></div></div>
+        <div class="card pol" id="pol" hidden></div></div>
       <div class="col"><div class="card rain60" id="min"></div><div class="card grow" id="hrs"></div><div class="card days" id="dys"></div></div>
       <div class="tiles full" id="sts"></div>
     </div>`;
     const $ = (id) => this.shadowRoot.getElementById(id);
-    this._el = { stage: this.shadowRoot.querySelector('.stage'), warn: $('warn'), now: $('now'), min: $('min'), rttl: $('rttl'), rlg: $('rlg'), rbox: $('rbox'), ctl: $('ctl'), play: $('play'), sl: $('sl'), t0: $('t0'), t1: $('t1'), tc: $('tc'), hrs: $('hrs'), dys: $('dys'), sts: $('sts') };
-    this._el.rlg.innerHTML = [[0.3, 'leicht'], [2, 'mäßig'], [6, 'stark'], [30, 'heftig']]
-      .map(([v, n]) => `<i style="background:rgba(${rainColor(v).slice(0, 3).join(',')},.9)"></i>${n}`).join(' ');
+    this._el = { stage: this.shadowRoot.querySelector('.stage'), warn: $('warn'), now: $('now'), min: $('min'), rttl: $('rttl'), rtabs: $('rtabs'), pol: $('pol'), rbox: $('rbox'), ctl: $('ctl'), play: $('play'), sl: $('sl'), t0: $('t0'), t1: $('t1'), tc: $('tc'), hrs: $('hrs'), dys: $('dys'), sts: $('sts') };
+    this._legend = `<span class="lg">${[[0.3, 'leicht'], [2, 'mäßig'], [6, 'stark'], [30, 'heftig']]
+      .map(([v, n]) => `<i style="width:12px;height:8px;border-radius:2px;display:inline-block;background:rgba(${rainColor(v).slice(0, 3).join(',')},.9)"></i>${n}`).join(' ')}</span>`;
+    try {
+      this._rsrc = localStorage.getItem('ha-weather-card.radar') || this._config.radar_source;
+    } catch (e) {
+      this._rsrc = this._config.radar_source;
+    }
+    if (!['wetteronline', 'dwd'].includes(this._rsrc)) this._rsrc = 'wetteronline';
+    this._hmode = 'temp';
+    this.shadowRoot.addEventListener('click', (ev) => {
+      const b = ev.target.closest && ev.target.closest('button[data-tab]');
+      if (!b) return;
+      const [kind, val] = b.dataset.tab.split(':');
+      if (kind === 'radar') {
+        this._rsrc = val;
+        try { localStorage.setItem('ha-weather-card.radar', val); } catch (e) { /* egal */ }
+        this._cv = null;
+        this._woKey = null;
+      } else {
+        this._hmode = val;
+        clearTimeout(this._hmodeT);
+        if (val !== 'temp') this._hmodeT = setTimeout(() => { this._hmode = 'temp'; this._queue(true); }, 120000);
+      }
+      this._queue(true);
+    });
     this._el.sl.addEventListener('input', () => {
       this._stopPlay();
       this._frame = Number(this._el.sl.value);
@@ -613,6 +770,10 @@ class HaWeatherCard extends HTMLElement {
     }
     this._loadStats();
     this._timers.push(setInterval(() => this._loadStats(), STATS_REFRESH_MS));
+    if (this._config.open_meteo) {
+      this._loadOpenMeteo();
+      this._timers.push(setInterval(() => this._loadOpenMeteo(), OM_REFRESH_MS));
+    }
     this._fit();
     this._queue();
   }
@@ -711,6 +872,43 @@ class HaWeatherCard extends HTMLElement {
     this._queue(true);
   }
 
+  async _getJson(url) {
+    const ctrl = new AbortController();
+    const to = setTimeout(() => ctrl.abort(), 20000);
+    try {
+      const r = await fetch(url, { signal: ctrl.signal });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return await r.json();
+    } finally {
+      clearTimeout(to);
+    }
+  }
+
+  async _loadOpenMeteo() {
+    const home = this._home();
+    if (!home) return;
+    const u = openMeteoUrls(home.lat, home.lon);
+    try {
+      this._om = parseOmHourly(await this._getJson(u.forecast));
+    } catch (e) {
+      /* altes Ergebnis behalten */
+    }
+    if (this._config.pollen) {
+      try {
+        this._air = parseAir(await this._getJson(u.air), new Date());
+      } catch (e) {
+        /* altes Ergebnis behalten */
+      }
+    }
+    this._queue(true);
+  }
+
+  // Open-Meteo-Wert zur Stunde t
+  _omAt(t) {
+    if (!Array.isArray(this._om)) return null;
+    return this._om.find((h) => Math.abs(h.t - t) < 1800000) || null;
+  }
+
   _home() {
     const lat = num(this._config.latitude) ?? num(this._hass.config && this._hass.config.latitude);
     const lon = num(this._config.longitude) ?? num(this._hass.config && this._hass.config.longitude);
@@ -791,6 +989,7 @@ class HaWeatherCard extends HTMLElement {
       tracked.map((id) => { const s = h.states[id]; return s ? s.last_updated : null; }),
       Math.floor(Date.now() / 60000), this._hourly && this._hourly.length, this._daily && this._daily.length,
       this._radar && this._radar.fetched, this._radarErr, this._rainDays, this._pTrend, dark,
+      this._om && this._om.length && this._om[0].t, this._air, this._rsrc, this._hmode, this._config.moon && h.states[this._config.moon] && h.states[this._config.moon].state,
     ]);
     if (sig === this._sig) return;
     this._sig = sig;
@@ -807,6 +1006,7 @@ class HaWeatherCard extends HTMLElement {
     this._renderHours(now);
     this._renderDays();
     this._renderTiles(now, w);
+    this._renderPollen();
     this._renderRadar();
     this._fit();
   }
@@ -924,56 +1124,140 @@ class HaWeatherCard extends HTMLElement {
   _renderHours(now) {
     const el = this._el.hrs;
     const list = next12Hours(this._hourly, now).slice(0, 12);
+    const modes = [['temp', 'Temperatur'], ['rain', 'Niederschlag'], ['wind', 'Wind']];
+    const tabs = `<div class="tabs">${modes.map(([k, n]) => `<button class="tab${this._hmode === k ? ' on' : ''}" data-tab="hours:${k}">${n}</button>`).join('')}</div>`;
     if (list.length < 2) {
-      el.innerHTML = `<h2>Nächste 12 Stunden</h2><div class="msg">${this._hourly === null ? 'Vorhersage wird geladen' : 'Keine Vorhersage verfügbar'}</div>`;
+      el.innerHTML = `<div class="hd"><h2>Nächste 12 Stunden</h2></div><div class="msg">${this._hourly === null ? 'Vorhersage wird geladen' : 'Keine Vorhersage verfügbar'}</div>`;
       return;
     }
     const raw = this._hourly || [];
-    const probs = list.map((x) => num(raw.find((f) => new Date(f.datetime).getTime() === x.t)?.precipitation_probability));
+    const rawAt = (t) => raw.find((f) => new Date(f.datetime).getTime() === t) || {};
+    const rows = list.map((p) => {
+      const f = rawAt(p.t);
+      const om = this._omAt(p.t) || {};
+      return {
+        ...p,
+        prob: num(f.precipitation_probability) ?? om.prob ?? null,
+        wind: num(f.wind_speed) ?? om.wind ?? null,
+        gust: num(f.wind_gust_speed) ?? om.gust ?? null,
+        dir: num(f.wind_bearing) ?? om.dir ?? null,
+      };
+    });
     const W = 608;
     const H = Math.max(140, (el.clientHeight || 300) - 50);
-    const n = list.length;
+    const n = rows.length;
     const step = W / n;
     const cx = (i) => step * (i + 0.5);
-    const temps = list.map((p) => num(p.temp));
-    const valid = temps.filter((v) => v !== null);
-    const tmin = Math.min(...valid);
-    const tmax = Math.max(...valid);
     const base = H - 22;
-    const barMax = Math.min(56, (H - 96) * 0.4);
-    const tTop = 76;
-    const tBot = base - barMax - 18;
-    const y = (v) => (tmax === tmin ? (tTop + tBot) / 2 : tTop + ((tmax - v) / (tmax - tmin)) * (tBot - tTop));
-    const pts = temps.map((v, i) => (v === null ? null : [cx(i), y(v)])).filter(Boolean);
-    const line = smooth(pts);
-    const area = `${line}L${pts[pts.length - 1][0].toFixed(1)} ${base}L${pts[0][0].toFixed(1)} ${base}Z`;
-    const pmax = Math.max(2, ...list.map((p) => p.mm));
-    const cols = list.map((p, i) => {
+    const top = 74;
+
+    // Gemeinsamer Kopf jeder Stunde: Uhrzeit, Symbol, Nachtschatten
+    const heads = rows.map((p, i) => {
       const x = cx(i);
       const night = !this._isDay(p.t);
       const bg = i === 0 ? `<rect x="${(x - step / 2 + 1).toFixed(1)}" y="0" width="${(step - 2).toFixed(1)}" height="${H}" rx="8" fill="var(--inner)"/>`
         : night ? `<rect x="${(x - step / 2).toFixed(1)}" y="0" width="${step.toFixed(1)}" height="${H}" fill="var(--inner)" opacity=".45"/>` : '';
-      const label = i === 0 ? 'Jetzt' : `${new Date(p.t).getHours()} Uhr`;
       const cond = p.cond === 'sunny' && night ? 'clear-night' : p.cond;
-      const icon = `<g transform="translate(${(x - 16).toFixed(1)} 24)">${wxIcon(cond, 32).replace('<svg class="wx"', '<svg')}</g>`;
-      const bh = p.mm >= 0.05 ? Math.max(3, (p.mm / pmax) * barMax) : 0;
-      const bar = bh ? `<rect x="${(x - step * 0.3).toFixed(1)}" y="${(base - bh).toFixed(1)}" width="${(step * 0.6).toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="var(--rain)"/>
-        <text x="${x.toFixed(1)}" y="${(base - bh - 4).toFixed(1)}" text-anchor="middle" style="font-size:11px">${fmtNum(p.mm, 1)}</text>` : '';
-      const pr = probs[i] === null ? '' : `<text class="${probs[i] >= 30 ? 'p' : ''}" x="${x.toFixed(1)}" y="${H - 4}" text-anchor="middle">${fmtNum(probs[i])} %</text>`;
-      return `${bg}<text x="${x.toFixed(1)}" y="15" text-anchor="middle" style="${i === 0 ? 'fill:var(--text);font-weight:700' : ''}">${label}</text>${icon}${bar}${pr}`;
+      return `${bg}<text x="${x.toFixed(1)}" y="15" text-anchor="middle" style="${i === 0 ? 'fill:var(--text);font-weight:700' : ''}">${i === 0 ? 'Jetzt' : `${new Date(p.t).getHours()} Uhr`}</text>
+        <g transform="translate(${(x - 16).toFixed(1)} 22)">${wxIcon(cond, 32).replace('<svg class="wx"', '<svg')}</g>`;
     }).join('');
-    const total = list.reduce((s, p) => s + p.mm, 0);
-    el.innerHTML = `<div class="hd"><h2>Nächste 12 Stunden</h2><span class="mu">${total >= 0.05 ? `${fmtNum(total, 1)} mm Niederschlag` : 'kein Niederschlag'}${probs.some((p) => p !== null) ? ' · unten: Regenwahrscheinlichkeit' : ''}</span></div>
-      <svg class="ch" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Temperatur und Niederschlag der nächsten 12 Stunden">
-      <defs><linearGradient id="tg" gradientUnits="userSpaceOnUse" x1="0" y1="${tTop}" x2="0" y2="${tBot}"><stop offset="0" stop-color="${tempColor(tmax)}"/><stop offset="1" stop-color="${tempColor(tmin)}"/></linearGradient>
-      <linearGradient id="ta" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--temp)" stop-opacity=".22"/><stop offset="1" stop-color="var(--temp)" stop-opacity="0"/></linearGradient></defs>
-      ${cols}
-      <path d="${area}" fill="url(#ta)"/>
-      <line x1="0" x2="${W}" y1="${base}" y2="${base}" stroke="var(--line)"/>
-      <path d="${line}" fill="none" stroke="url(#tg)" stroke-width="3.5" stroke-linecap="round"/>
-      ${pts.map((p) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3.2" fill="var(--card)" stroke="url(#tg)" stroke-width="2"/>`).join('')}
-      ${temps.map((v, i) => (v === null ? '' : `<text class="t" x="${cx(i).toFixed(1)}" y="${(y(v) - 10).toFixed(1)}" text-anchor="middle">${fmtNum(v)}°</text>`)).join('')}
-      </svg>`;
+    const baseLine = `<line x1="0" x2="${W}" y1="${base}" y2="${base}" stroke="var(--line)"/>`;
+    const dots = (pts, stroke) => pts.map((q) => `<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="3.2" fill="var(--card)" stroke="${stroke}" stroke-width="2"/>`).join('');
+    let body = '';
+    let info = '';
+
+    if (this._hmode === 'rain') {
+      const pmax = Math.max(2, ...rows.map((p) => p.mm));
+      const bars = rows.map((p, i) => {
+        const x = cx(i);
+        const bh = p.mm >= 0.05 ? Math.max(4, (p.mm / pmax) * (base - top - 18)) : 2;
+        return `<rect x="${(x - step * 0.32).toFixed(1)}" y="${(base - bh).toFixed(1)}" width="${(step * 0.64).toFixed(1)}" height="${bh.toFixed(1)}" rx="4" fill="${p.mm >= 0.05 ? 'var(--rain)' : 'var(--line)'}"/>
+          ${p.mm >= 0.05 ? `<text class="t" x="${x.toFixed(1)}" y="${(base - bh - 5).toFixed(1)}" text-anchor="middle">${fmtNum(p.mm, 1)}</text>` : ''}
+          ${p.prob === null ? '' : `<text class="${p.prob >= 30 ? 'p' : ''}" x="${x.toFixed(1)}" y="${H - 4}" text-anchor="middle">${fmtNum(p.prob)} %</text>`}`;
+      }).join('');
+      const pp = rows.map((p, i) => (p.prob === null ? null : [cx(i), base - (p.prob / 100) * (base - top)])).filter(Boolean);
+      const probLine = pp.length > 1 ? `<path d="${smooth(pp)}" fill="none" stroke="var(--rain)" stroke-width="2" stroke-dasharray="4 4" opacity=".7"/>` : '';
+      const total = rows.reduce((s, p) => s + p.mm, 0);
+      info = `${total >= 0.05 ? `${fmtNum(total, 1)} mm` : 'trocken'} · Linie: Wahrscheinlichkeit`;
+      body = `${bars}${baseLine}${probLine}`;
+    } else if (this._hmode === 'wind') {
+      const vals = rows.flatMap((p) => [p.wind, p.gust]).filter((v) => v !== null);
+      if (!vals.length) {
+        body = `<text x="${W / 2}" y="${H / 2 + 30}" text-anchor="middle">Keine Windvorhersage verfügbar</text>`;
+      } else {
+        const vmax = Math.max(20, ...vals) * 1.1;
+        const yv = (v) => base - (v / vmax) * (base - top - 34);
+        const wp = rows.map((p, i) => (p.wind === null ? null : [cx(i), yv(p.wind)])).filter(Boolean);
+        const gp = rows.map((p, i) => (p.gust === null ? null : [cx(i), yv(p.gust)])).filter(Boolean);
+        const gustArea = gp.length > 1 && wp.length === gp.length
+          ? `<path d="${smooth(gp)}L${[...wp].reverse().map((q) => `${q[0].toFixed(1)} ${q[1].toFixed(1)}`).join('L')}Z" fill="var(--cloud)" opacity=".35"/>` : '';
+        const arrows = rows.map((p, i) => (p.dir === null ? '' : `<g transform="translate(${cx(i).toFixed(1)} ${top + 8}) rotate(${(p.dir + 180) % 360})"><path d="M0 -10l5 7h-3.2v9h-3.6v-9h-3.2z" fill="var(--muted)"/></g>`)).join('');
+        const labels = rows.map((p, i) => (p.wind === null ? '' : `<text class="t" x="${cx(i).toFixed(1)}" y="${(yv(p.wind) - 9).toFixed(1)}" text-anchor="middle">${fmtNum(p.wind)}</text>`)).join('');
+        const gl = rows.map((p, i) => (p.gust === null ? '' : `<text x="${cx(i).toFixed(1)}" y="${H - 4}" text-anchor="middle" class="${p.gust >= 50 ? 'p' : ''}">${fmtNum(p.gust)}</text>`)).join('');
+        const peak = Math.max(...rows.map((p) => p.gust ?? p.wind ?? 0));
+        info = `km/h · unten: Böen bis ${fmtNum(peak)}`;
+        body = `${gustArea}${baseLine}${gp.length > 1 ? `<path d="${smooth(gp)}" fill="none" stroke="var(--cloud-dark)" stroke-width="1.5" stroke-dasharray="3 3"/>` : ''}
+          <path d="${smooth(wp)}" fill="none" stroke="var(--text)" stroke-width="3" stroke-linecap="round"/>${dots(wp, 'var(--text)')}${arrows}${labels}${gl}`;
+      }
+    } else {
+      const temps = rows.map((p) => num(p.temp));
+      const valid = temps.filter((v) => v !== null);
+      const tmin = Math.min(...valid);
+      const tmax = Math.max(...valid);
+      const barMax = Math.min(48, (H - 96) * 0.35);
+      const tTop = top + 4;
+      const tBot = base - barMax - 18;
+      const y = (v) => (tmax === tmin ? (tTop + tBot) / 2 : tTop + ((tmax - v) / (tmax - tmin)) * (tBot - tTop));
+      const pts = temps.map((v, i) => (v === null ? null : [cx(i), y(v)])).filter(Boolean);
+      const line = smooth(pts);
+      const area = `${line}L${pts[pts.length - 1][0].toFixed(1)} ${base}L${pts[0][0].toFixed(1)} ${base}Z`;
+      const pmax = Math.max(2, ...rows.map((p) => p.mm));
+      const bars = rows.map((p, i) => {
+        const x = cx(i);
+        const bh = p.mm >= 0.05 ? Math.max(3, (p.mm / pmax) * barMax) : 0;
+        return `${bh ? `<rect x="${(x - step * 0.3).toFixed(1)}" y="${(base - bh).toFixed(1)}" width="${(step * 0.6).toFixed(1)}" height="${bh.toFixed(1)}" rx="3" fill="var(--rain)"/>` : ''}
+          ${p.prob === null ? '' : `<text class="${p.prob >= 30 ? 'p' : ''}" x="${x.toFixed(1)}" y="${H - 4}" text-anchor="middle">${fmtNum(p.prob)} %</text>`}`;
+      }).join('');
+      info = `Höchst ${fmtNum(tmax)}° · Tiefst ${fmtNum(tmin)}°`;
+      body = `<defs><linearGradient id="tg" gradientUnits="userSpaceOnUse" x1="0" y1="${tTop}" x2="0" y2="${tBot}"><stop offset="0" stop-color="${tempColor(tmax)}"/><stop offset="1" stop-color="${tempColor(tmin)}"/></linearGradient>
+        <linearGradient id="ta" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--temp)" stop-opacity=".22"/><stop offset="1" stop-color="var(--temp)" stop-opacity="0"/></linearGradient></defs>
+        <path d="${area}" fill="url(#ta)"/>${bars}${baseLine}
+        <path d="${line}" fill="none" stroke="url(#tg)" stroke-width="3.5" stroke-linecap="round"/>${dots(pts, 'url(#tg)')}
+        ${temps.map((v, i) => (v === null ? '' : `<text class="t" x="${cx(i).toFixed(1)}" y="${(y(v) - 10).toFixed(1)}" text-anchor="middle">${fmtNum(v)}°</text>`)).join('')}`;
+    }
+    el.innerHTML = `<div class="hd"><h2>12 Stunden <span style="font-weight:500;text-transform:none;letter-spacing:0">· ${esc(info)}</span></h2>${tabs}</div>
+      <svg class="ch" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Vorhersage der nächsten 12 Stunden">${heads}${body}</svg>`;
+  }
+
+  _renderPollen() {
+    const el = this._el.pol;
+    const c = this._config;
+    let list = c.pollen ? dwdPollen(this._hass.states) : [];
+    let src = 'DWD';
+    if (!list.length && this._air) {
+      list = this._air.pollen;
+      src = 'Open-Meteo';
+    }
+    const aqi = this._air && this._air.aqi;
+    if (!c.pollen || (!list.length && aqi === null && !this._air)) {
+      el.hidden = true;
+      el.style.display = 'none';
+      return;
+    }
+    el.hidden = false;
+    el.style.display = '';
+    const lv = aqiLevel(aqi);
+    const aqiBox = lv ? `<div class="aqi"><h2>Luftqualität</h2><div class="v" style="color:${AQI_COLORS[lv.step]}">${fmtNum(aqi)}<small>${lv.name}</small></div>
+      <div class="s">EU-Index${this._air.pm25 !== null ? ` · Feinstaub ${fmtNum(this._air.pm25)} µg/m³` : ''}</div></div>` : '';
+    const active = list.filter((p) => (p.now || 0) > 0 || (p.tomorrow || 0) > 0);
+    const shown = (active.length ? active : []).sort((a, b) => Math.max(b.now || 0, b.tomorrow || 0) - Math.max(a.now || 0, a.tomorrow || 0)).slice(0, 4);
+    const items = shown.length
+      ? shown.map((p) => `<div class="pi"><b>${esc(p.name)}</b>
+          <div class="seg">${[1, 2, 3].map((k) => `<i class="${(p.now || 0) >= k ? 'on' : ''}" style="background:${LVL_COLORS[k]}"></i>`).join('')}</div>
+          <div class="s">jetzt ${LEVELS[p.now ?? 0]}${p.tomorrow !== null ? ` · morgen ${LEVELS[p.tomorrow]}` : ''}</div></div>`).join('')
+      : `<div class="pi"><b>Kein Pollenflug</b><div class="s">${list.length ? 'heute und morgen keine Belastung' : 'außerhalb der Saison keine Daten'}</div></div>`;
+    el.innerHTML = `<div class="hd"><h2>Pollen und Luft</h2><span class="mu">Quelle ${list.length ? src : 'Open-Meteo'}${src === 'Open-Meteo' || aqi !== null ? ' · CAMS' : ''}</span></div>
+      <div class="pg">${aqiBox}<div class="pl">${items}</div></div>`;
   }
 
   _renderDays() {
@@ -1052,11 +1336,15 @@ class HaWeatherCard extends HTMLElement {
       const p = sw.progress;
             const arc = `<svg width="100%" height="26" viewBox="0 0 160 26" preserveAspectRatio="none" aria-hidden="true"><path d="M4 24Q80 -16 156 24" fill="none" stroke="var(--line)" stroke-width="3" stroke-dasharray="2 5" stroke-linecap="round"/>
         ${p !== null ? (() => { const q = (t) => [(1 - t) ** 2 * 4 + 2 * (1 - t) * t * 80 + t * t * 156, (1 - t) ** 2 * 24 + 2 * (1 - t) * t * -16 + t * t * 24]; const [qx, qy] = q(p); const c1 = [(4 + (80 - 4) * p), (24 + (-16 - 24) * p)]; return `<path d="M4 24Q${c1[0].toFixed(1)} ${c1[1].toFixed(1)} ${qx.toFixed(1)} ${qy.toFixed(1)}" fill="none" stroke="var(--sun)" stroke-width="3" stroke-linecap="round"/><circle cx="${qx.toFixed(1)}" cy="${qy.toFixed(1)}" r="5" fill="var(--sun)"/>`; })() : ''}</svg>`;
-      tiles.push(`<div class="card tile"><div class="tx"><h2>${sw.tomorrow ? 'Sonne morgen' : 'Sonne'}</h2><div class="v">${hhmm(sw.rise)}<small>–</small>${hhmm(sw.set)}</div>${arc}<div class="s">${Math.floor(len / 60)} Std. ${len % 60} Min. Tageslicht</div></div></div>`);
+      const ms = this._st(c.moon);
+      const shape = ms ? moonShape(ms.state) : null;
+      const moon = shape ? `<div class="gfx" style="text-align:center"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true">${moonPhaseG(shape.lit, shape.waxing)}</svg></div>` : '';
+      tiles.push(`<div class="card tile"><div class="tx"><h2>${sw.tomorrow ? 'Sonne morgen' : 'Sonne'}</h2><div class="v">${hhmm(sw.rise)}<small>–</small>${hhmm(sw.set)}</div>${arc}<div class="s">${Math.floor(len / 60)}:${String(len % 60).padStart(2, '0')} Std. Tageslicht${shape ? ` · ${MOON[ms.state]}` : ''}</div></div>${moon}</div>`);
     }
 
     // UV-Index
-    const uv = this._val('uv_index', 'uv_index');
+    const omNow = this._omAt(Math.floor(Date.now() / 3600000) * 3600000);
+    const uv = this._val('uv_index', 'uv_index') ?? (omNow ? omNow.uv : null);
     const lvl = uvLevel(uv);
     if (lvl) {
       tiles.push(`<div class="card tile"><div class="tx"><h2>UV-Index</h2><div class="v">${fmtNum(uv, uv < 10 ? 0 : 0)}<small>${lvl.name}</small></div>
@@ -1107,12 +1395,27 @@ class HaWeatherCard extends HTMLElement {
   _renderRadar() {
     const el = this._el;
     const r = this._radar;
+    const home = this._home();
+    el.rtabs.innerHTML = this._config.radar ? [['wetteronline', 'WetterOnline'], ['dwd', 'DWD']]
+      .map(([k, n]) => `<button class="tab${this._rsrc === k ? ' on' : ''}" data-tab="radar:${k}">${n}</button>`).join('') : '';
     if (!this._config.radar) {
       el.rttl.textContent = 'Radar';
       el.rbox.innerHTML = '<div class="msg">Radar ist ausgeschaltet</div>';
       el.ctl.hidden = true;
       return;
     }
+    if (this._rsrc === 'wetteronline' && home) {
+      el.rttl.textContent = 'Radar · WetterOnline';
+      el.ctl.hidden = true;
+      const url = this._config.wetteronline_url || woRadarUrl(home.lat, home.lon);
+      if (this._woKey !== url) {
+        el.rbox.innerHTML = `<div class="rsq wo"><iframe src="${esc(url)}" title="Regenradar von WetterOnline" loading="lazy" referrerpolicy="no-referrer"></iframe><span class="src">wetteronline.de</span></div>`;
+        this._woKey = url;
+        this._cv = null;
+      }
+      return;
+    }
+    this._woKey = null;
     if (!r) {
       el.rttl.textContent = 'Radar';
       el.rbox.innerHTML = `<div class="msg">${!this._home() ? 'Kein Standort hinterlegt' : this._radarErr ? 'Radar derzeit nicht erreichbar' : 'Radar wird geladen'}</div>`;
@@ -1121,7 +1424,7 @@ class HaWeatherCard extends HTMLElement {
       return;
     }
     if (!this._cv || this._cvKey !== `${r.w}x${r.h}` || this._ovKey !== this._overlayKey()) {
-      el.rbox.innerHTML = `<div class="rsq"><canvas width="${r.w * 6}" height="${r.h * 6}"></canvas>${this._overlay(r)}</div>`;
+      el.rbox.innerHTML = `<div class="rsq"><canvas width="${r.w * 6}" height="${r.h * 6}"></canvas>${this._overlay(r)}${this._legend}<span class="src">DWD</span></div>`;
       this._cv = el.rbox.querySelector('canvas');
       this._cvKey = `${r.w}x${r.h}`;
       this._ovKey = this._overlayKey();
@@ -1201,7 +1504,7 @@ class HaWeatherCard extends HTMLElement {
     this._el.tc.textContent = hhmm(f.t);
     const stale = Date.now() - r.fetched > RADAR_STALE_MS;
     const kind = idx === nowIdx ? 'jetzt' : f.t > Date.now() ? 'Vorhersage' : 'Rückblick';
-    this._el.rttl.textContent = `Radar · ${hhmm(f.t)} · ${kind}${stale ? ` · Stand ${hhmm(r.fetched)}` : ''}`;
+    this._el.rttl.textContent = `Radar DWD · ${hhmm(f.t)} · ${kind}${stale ? ` · Stand ${hhmm(r.fetched)}` : ''}`;
   }
 
   _startPlay() {
