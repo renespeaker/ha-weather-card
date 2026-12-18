@@ -1291,7 +1291,7 @@ if (!customElements.get('ha-weather-card')) {
   window.customCards = window.customCards || [];
   window.customCards.push({
     type: 'ha-weather-card',
-    name: 'Wetterkarte fürs Wall Panel',
+    name: 'ha-weather-card',
     description: 'Aussagesatz, Regen der nächsten 60 Minuten, Radar, Stunden- und Tagesvorhersage auf einer Seite.',
   });
   console.info(`%c ha-weather-card ${VERSION} `, 'background:#F2B544;color:#0F1418;border-radius:3px');
