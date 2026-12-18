@@ -1,4 +1,4 @@
-# Wetterkarte fÃ¼rs Wall Panel
+# Wetterkarte fürs Wall Panel
 
 Eine Wetterseite für Home Assistant, gebaut für ein Wall Panel (1280 × 1024, quer). Eine einzige Karte füllt die ganze Ansicht und beantwortet im Vorbeigehen: Regnet es, wann hört es auf oder fängt es an, wie kalt ist es, wie werden die nächsten Tage.
 
