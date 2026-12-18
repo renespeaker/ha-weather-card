@@ -204,7 +204,7 @@ test('Temperaturfarben', () => {
 import { woRadarUrl, parseOmHourly, parseAir, pollenLevel, aqiLevel, dwdPollen, moonShape } from '../src/logic.js';
 
 test('WetterOnline-Radar auf den Standort', () => {
-  assert.equal(woRadarUrl(50.7391, 7.151), 'https://radar.wo-cloud.com/mobile/wr/compact?wrx=50.739,7.151&wrm=');
+  assert.equal(woRadarUrl(51.0004, 10.0012), 'https://radar.wo-cloud.com/mobile/wr/compact?wrx=51.000,10.001&wrm=');
 });
 
 test('Open-Meteo-Stundenwerte', () => {
@@ -242,12 +242,12 @@ test('Mondphase', () => {
 import { pickPlaces, absHumidity, hints, lightning, distKm } from '../src/logic.js';
 
 test('Orte aus OpenStreetMap auswählen', () => {
-  const home = { lat: 50.75, lon: 7.14 };
+  const home = { lat: 50.7374, lon: 7.0982 };
   const p = pickPlaces({ elements: [
     { lat: 50.7374, lon: 7.0982, tags: { name: 'Bonn', place: 'city', population: '330000' } },
     { lat: 50.9375, lon: 6.9603, tags: { name: 'Köln', place: 'city', population: '1080000' } },
     { lat: 50.7998, lon: 7.2075, tags: { name: 'Siegburg', place: 'town', population: '41000' } },
-    { lat: 50.752, lon: 7.141, tags: { name: 'Vilich', place: 'town' } },
+    { lat: 50.75, lon: 7.12, tags: { name: 'Vorort', place: 'town' } },
     { lat: 50.94, lon: 6.965, tags: { name: 'Köln-Mitte', place: 'town' } },
   ] }, home);
   assert.deepEqual(p.map((x) => x.name), ['Köln', 'Siegburg']);
@@ -278,10 +278,10 @@ test('Hinweis Wäsche und Lüften', () => {
 });
 
 test('Gewitter aus Blitzortung', () => {
-  const home = { lat: 50.75, lon: 7.14 };
+  const home = { lat: 51.0, lon: 10.0 };
   const t = (min) => new Date(now.getTime() - min * 60000).toISOString();
-  const g = (id, lat, min) => [`geo_location.lightning_strike_${id}`, { state: '0', attributes: { source: 'blitzortung', latitude: lat, longitude: 7.14, publication_date: t(min) } }];
-  const states = Object.fromEntries([g(1, 51.0, 25), g(2, 50.99, 20), g(3, 50.85, 5), g(4, 50.84, 2), g(5, 52, 90), ['sensor.x', { state: '1', attributes: {} }]]);
+  const g = (id, lat, min) => [`geo_location.lightning_strike_${id}`, { state: '0', attributes: { source: 'blitzortung', latitude: lat, longitude: 10.0, publication_date: t(min) } }];
+  const states = Object.fromEntries([g(1, 51.25, 25), g(2, 51.24, 20), g(3, 51.1, 5), g(4, 51.09, 2), g(5, 52.25, 90), ['sensor.x', { state: '1', attributes: {} }]]);
   const l = lightning(states, now, home);
   assert.equal(l.count, 4);
   assert.equal(l.trend, -1);
@@ -293,11 +293,11 @@ import { stormInfo, dir8 } from '../src/logic.js';
 
 test('Blitz-Kachel: nur im Umkreis, Richtung, Zug und Verlauf', () => {
   const now = new Date('2026-07-10T16:40:00+02:00');
-  const home = { lat: 50.75, lon: 7.14 };
+  const home = { lat: 51.0, lon: 10.0 };
   const t = (min) => new Date(now.getTime() - min * 60000).toISOString();
   // Zelle zieht nach Osten: alte Blitze westlich, junge östlich
-  const g = (id, lon, min) => [`geo_location.lightning_strike_${id}`, { state: '0', attributes: { source: 'blitzortung', latitude: 50.75, longitude: lon, publication_date: t(min) } }];
-  const states = Object.fromEntries([g(1, 7.20, 25), g(2, 7.21, 24), g(3, 7.20, 22), g(4, 7.30, 4), g(5, 7.31, 3), g(6, 7.30, 2), g(7, 8.2, 1)]);
+  const g = (id, lon, min) => [`geo_location.lightning_strike_${id}`, { state: '0', attributes: { source: 'blitzortung', latitude: 51.0, longitude: lon, publication_date: t(min) } }];
+  const states = Object.fromEntries([g(1, 10.06, 25), g(2, 10.07, 24), g(3, 10.06, 22), g(4, 10.16, 4), g(5, 10.17, 3), g(6, 10.16, 2), g(7, 11.06, 1)]);
   const l = lightning(states, now, home);
   const s = stormInfo(l.strikes, home, 30, 30);
   assert.equal(s.count, 6); // der Blitz 75 km weg zählt nicht
@@ -315,8 +315,8 @@ test('Blitz-Kachel: nur im Umkreis, Richtung, Zug und Verlauf', () => {
 });
 
 test('Blitz-Kachel: Himmelsrichtung nach Norden', () => {
-  const home = { lat: 50.75, lon: 7.14 };
-  const s = stormInfo([{ lat: 50.94, lon: 6.96, age: 2, dist: 24 }], home, 30, 30);
+  const home = { lat: 51.0, lon: 10.0 };
+  const s = stormInfo([{ lat: 51.19, lon: 9.82, age: 2, dist: 24 }], home, 30, 30);
   assert.equal(s.nearest.dir, 'NW');
   assert.ok(s.strikes[0].y > 0);
 });
