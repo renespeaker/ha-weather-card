@@ -1,5 +1,5 @@
 {
-  "name": "Wetterkarte fürs Wall Panel",
+  "name": "ha-weather-card",
   "filename": "ha-weather-card.js",
   "render_readme": true
 }
