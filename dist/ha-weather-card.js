@@ -620,7 +620,7 @@ function stormInfo(strikes, home, radiusKm = 30, maxAge = 30) {
 }
 
 
-const VERSION = '0.5.0';
+const VERSION = '0.5.1';
 const ARROWS = { N: '↑', NO: '↗', O: '→', SO: '↘', S: '↓', SW: '↙', W: '←', NW: '↖' };
 const OM_REFRESH_MS = 30 * 60000;
 const LVL_COLORS = ['var(--line)', '#8CCB6A', '#F2B544', '#E5533D'];
@@ -937,6 +937,9 @@ class HaWeatherCard extends HTMLElement {
       const [kind, val] = b.dataset.tab.split(':');
       if (kind === 'radar' && val === 'storm') {
         this._showStorm = true;
+        clearTimeout(this._stormT);
+        // ohne Gewitter nach zwei Minuten zurück aufs Regenradar
+        this._stormT = setTimeout(() => { if (!this._stormOn) { this._showStorm = false; this._queue(true); } }, 120000);
         this._cv = null;
         this._woKey = null;
       } else if (kind === 'radar') {
@@ -999,6 +1002,7 @@ class HaWeatherCard extends HTMLElement {
 
   _teardown() {
     this._stopPlay();
+    clearTimeout(this._stormT);
     if (this._ro) this._ro.disconnect();
     this._ro = null;
     (this._timers || []).forEach(clearInterval);
@@ -1144,6 +1148,12 @@ class HaWeatherCard extends HTMLElement {
   _lightning() {
     if (!this._config.lightning) return null;
     return lightning(this._hass.states, new Date(), this._home(), Math.max(60, this._maxAge()));
+  }
+
+  // leere Blitzkarte, wenn die Ansicht ohne Gewitter von Hand gewählt ist
+  _calmStorm() {
+    const km = Math.min(100, Math.max(5, Number(this._config.lightning_km) || 30));
+    return { strikes: [], count: 0, cnt15: 0, prev15: 0, bins: Array.from({ length: this._maxAge() }, () => 0), nearest: null, move: null, km, trend: 0, calm: true };
   }
 
   _maxAge() {
@@ -1707,18 +1717,18 @@ class HaWeatherCard extends HTMLElement {
     // Blitz-Kachel: schaltet sich bei Blitzen im Umkreis selbst ein und nach dem letzten wieder aus
     const st = this._storm();
     if (st && !this._stormOn) this._showStorm = true;
+    if (!st && this._stormOn) this._showStorm = false; // Gewitter vorbei: zurück aufs Regenradar
     this._stormOn = !!st;
-    if (!st) this._showStorm = false;
-    const storm = st && this._showStorm;
+    const storm = this._config.lightning && this._showStorm;
     el.rtabs.innerHTML = (this._config.radar ? [['wetteronline', 'WetterOnline'], ['dwd', 'DWD']] : [])
       .map(([k, n]) => `<button class="tab${!storm && this._rsrc === k ? ' on' : ''}" data-tab="radar:${k}">${n}</button>`).join('')
-      + (st ? `<button class="tab st${storm ? ' on' : ''}" data-tab="radar:storm">Blitze</button>` : '');
-    el.rttl.style.color = storm ? 'var(--bad)' : '';
+      + (this._config.lightning ? `<button class="tab${st ? ' st' : ''}${storm ? ' on' : ''}" data-tab="radar:storm">Blitze</button>` : '');
+    el.rttl.style.color = storm && st ? 'var(--bad)' : '';
     if (storm) {
       el.ctl.hidden = true;
       this._woKey = null;
       this._cv = null;
-      this._renderStorm(st);
+      this._renderStorm(st || this._calmStorm());
       return;
     }
     if (!this._config.radar) {
@@ -1846,7 +1856,7 @@ class HaWeatherCard extends HTMLElement {
   _renderStorm(s) {
     const el = this._el;
     const now = new Date();
-    el.rttl.textContent = `Gewitter-Radar · Blitzortung · ${hhmm(now)}`;
+    el.rttl.textContent = `${s.calm ? 'Blitze' : 'Gewitter-Radar'} · Blitzortung · ${hhmm(now)}`;
     const R = s.km;
     const V = R * 2.2;
     const h = V / 2;
@@ -1896,7 +1906,7 @@ class HaWeatherCard extends HTMLElement {
     g += `<text x="${(-h + fs * 0.6).toFixed(2)}" y="${(-h + fs * 1.4).toFixed(2)}" font-size="${fs.toFixed(2)}" font-weight="700" fill="var(--muted)">N ↑</text>`;
 
     const n = s.nearest;
-    const ago = n.age < 1 ? 'gerade eben' : `vor ${fmtNum(Math.round(n.age))} Min.`;
+    const ago = n && (n.age < 1 ? 'gerade eben' : `vor ${fmtNum(Math.round(n.age))} Min.`);
     const more = s.prev15 > 0 ? (s.cnt15 > s.prev15 * 1.2 ? '↑ mehr' : s.cnt15 < s.prev15 * 0.8 ? '↓ weniger' : 'gleich viele') : '';
     const trend = s.trend < 0 ? 'kommt näher' : s.trend > 0 ? 'zieht ab' : 'bleibt etwa';
     const A = this._maxAge();
@@ -1907,16 +1917,17 @@ class HaWeatherCard extends HTMLElement {
     el.rbox.innerHTML = `<div class="stm"><div class="top">
         <div class="mapw"><canvas width="${Math.round(V * 4)}" height="${Math.round(V * 4)}"></canvas><svg viewBox="${-h} ${-h} ${V} ${V}" aria-hidden="true">${g}</svg><span class="src" style="left:8px;right:auto">Umkreis ${R} km</span></div>
         <div class="side">
-          <div class="st hot"><div class="k">Nächster Blitz</div><div class="v">${n.dist < 1.5 ? 'direkt hier' : `${fmtNum(n.dist)} km`}<small>${n.dir} · ${ago}</small></div></div>
+          ${n ? `<div class="st hot"><div class="k">Nächster Blitz</div><div class="v">${n.dist < 1.5 ? 'direkt hier' : `${fmtNum(n.dist)} km`}<small>${n.dir} · ${ago}</small></div></div>`
+    : `<div class="st"><div class="k">Nächster Blitz</div><div class="v">keiner<small>bis ${R} km</small></div></div>`}
           <div class="st"><div class="k">Blitze letzte 15 Min.</div><div class="v">${s.cnt15}<small>${more}</small></div></div>
-          <div class="st"><div class="k">Zugrichtung</div><div class="v">${s.move ? `${ARROWS[s.move.dir]} ${s.move.dir}<small>~${fmtNum(Math.round(s.move.kmh / 5) * 5)} km/h</small>` : '–<small>noch unklar</small>'}</div></div>
-          <div class="st${s.trend < 0 ? ' hot' : ''}"><div class="k">Trend</div><div class="v">${trend}</div></div>
+          <div class="st"><div class="k">Zugrichtung</div><div class="v">${s.move ? `${ARROWS[s.move.dir]} ${s.move.dir}<small>~${fmtNum(Math.round(s.move.kmh / 5) * 5)} km/h</small>` : `–<small>${s.calm ? 'kein Gewitter' : 'noch unklar'}</small>`}</div></div>
+          <div class="st${s.trend < 0 ? ' hot' : ''}"><div class="k">Trend</div><div class="v">${s.calm ? 'ruhig' : trend}</div></div>
           <div class="lgd">${ages.map(([a, t]) => `<span><i style="opacity:${op(a - 0.1)}"></i>${t}</span>`).join('')}</div>
         </div></div>
       <h2>Blitze pro Minute · letzte ${A} Min.</h2>
-      <div class="hist">${s.bins.map((b) => `<i style="height:${b ? Math.max(6, (b / mx) * 100) : 0}%"></i>`).join('')}</div>
+      <div class="hist">${s.bins.map((b) => `<i style="height:${b ? Math.max(6, (b / mx) * 100) : 0}%${b ? '' : ';background:var(--line)'}"></i>`).join('')}</div>
       <div class="ax"><span>${hhmm(t0)}</span><span>${hhmm(mid)}</span><span>jetzt</span></div>
-      <div class="note">Erscheint nur bei Blitzen im Umkreis von ${R} km und schaltet ${A} Min. nach dem letzten Blitz zurück aufs Regenradar.</div></div>`;
+      <div class="note">${s.calm ? `Gerade keine Blitze im Umkreis von ${R} km. Die Ansicht springt in zwei Minuten zurück aufs Regenradar.` : `Schaltet sich bei Blitzen im Umkreis von ${R} km selbst ein und ${A} Min. nach dem letzten Blitz zurück aufs Regenradar.`}</div></div>`;
     this._drawStormRain(V);
   }
 
