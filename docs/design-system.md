@@ -17,7 +17,7 @@ Gilt für `ha-start2-card` (Vorlage), `ha-weather-card` und `ha-cam-card`; `ha-t
 | `--muted` | #55626E | #9AA8B4 | Nebentext, Überschriften |
 | `--border` | #B5C0CA | #33414D | Knöpfe |
 | `--accent` | #F2B544 | #F2B544 | Hervorhebung, Sonne |
-| `--good` / `--warn` / `--bad` | #1E9E7A / #C98A00 / #D64545 | #5FD4B1 / #F2B544 / #FF6B6B | Zustände |
+| `--good` / `--warn` / `--bad` | #1E9E7A / #C98A00 / #D64545 | #5FD4B1 / #F2B544 / #FF6B6B | Zustände; `--bad` auch für Gewitter und Blitze (Wetterkarte) |
 | `--rain` | #3D8FE6 | #6CB6FF | nur Niederschlag |
 | `--temp` | #E07B39 | #FF9F5A | Temperaturkurve |
 | `--motion` | #E07B39 | #FF9F5A | Bewegung (Kamerakarte, gleiche Werte wie `--temp`) |

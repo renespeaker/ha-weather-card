@@ -26,6 +26,9 @@ Seit 0.3.0 kommen WetterOnline-Radar, Open-Meteo (Wind, Regenwahrscheinlichkeit,
 - **Kacheln:** Wind mit Kompass und Beaufort, Luftfeuchte mit Taupunkt, Luftdruck mit 3-Stunden-Tendenz, Sonne mit Tagbogen, UV-Index, dazu eigene Sensoren, Bewölkung und Sicht, solange Platz ist.
 - **Alltagshinweise** unter dem Aussagesatz: Glätte oder Frost bis morgen früh, „Wäsche trocknet draußen“, „Gutes Lüftungswetter“ (dafür `indoor_temperature` und `indoor_humidity` eintragen).
 - **Gewitter live** aus der Integration „Blitzortung“: Blitze der letzten Stunde als Symbole im DWD-Radar und ein Hinweis wie „Gewitter 8 km entfernt, zieht heran“.
+- **Gewitter-Radar:** Blitzt es im Umkreis (Standard 30 km), erscheint in der Radar-Kachel der Knopf **Blitze** und schaltet von selbst auf eine eigene Blitzkarte um: Blitze als rote Punkte, die mit dem Alter blasser werden, neue Einschläge blitzen kurz auf, darunter blass der Regen. Daneben stehen der nächste Blitz (Entfernung, Richtung, wie lange her), die Zahl der Blitze in 15 Minuten, Zugrichtung mit Tempo und der Trend, darunter die Blitze pro Minute. Ist der letzte Blitz älter als `lightning_max_age` Minuten, geht die Kachel zurück aufs Regenradar. WetterOnline und DWD bleiben per Knopf wählbar.
+
+![Gewitter-Radar](docs/vorschau-blitze.png)
 - **Orte im Radar automatisch** aus OpenStreetMap rund um den Standort von Home Assistant; `places` im YAML ersetzt sie.
 - **Amtliche Warnungen** des DWD als farbiges Band ganz oben, nur wenn eine Warnung gilt.
 
@@ -104,6 +107,8 @@ Unter `sensors` stehen beliebige weitere Sensoren als Kacheln. Es passen bis zu 
 | `hints` | nein | `false` schaltet die Alltagshinweise ab |
 | `indoor_temperature`, `indoor_humidity` | nein | Sensoren drinnen, für den Lüftungshinweis |
 | `lightning` | nein | `false` blendet Gewitter aus Blitzortung aus |
+| `lightning_km` | nein | Umkreis in km, ab dem das Gewitter-Radar erscheint, 5 bis 100, Standard 30 |
+| `lightning_max_age` | nein | Wie alt gezeigte Blitze höchstens sind, in Minuten, 5 bis 120, Standard 30; so lange nach dem letzten Blitz bleibt das Gewitter-Radar stehen |
 | `moon` | nein | Mondphasen-Sensor, Standard `sensor.moon_phase` (Integration „Mond“) |
 | `radar_km` | nein | Kantenlänge des Radarausschnitts in km, 20 bis 200, Standard 80 |
 | `latitude`, `longitude` | nein | Standort fürs Radar, Standard ist der Standort aus Home Assistant |

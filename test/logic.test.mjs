@@ -288,3 +288,35 @@ test('Gewitter aus Blitzortung', () => {
   assert.ok(l.nearest > 9 && l.nearest < 11);
   assert.equal(lightning({}, now, home), null);
 });
+
+import { stormInfo, dir8 } from '../src/logic.js';
+
+test('Blitz-Kachel: nur im Umkreis, Richtung, Zug und Verlauf', () => {
+  const now = new Date('2026-07-10T16:40:00+02:00');
+  const home = { lat: 50.75, lon: 7.14 };
+  const t = (min) => new Date(now.getTime() - min * 60000).toISOString();
+  // Zelle zieht nach Osten: alte Blitze westlich, junge östlich
+  const g = (id, lon, min) => [`geo_location.lightning_strike_${id}`, { state: '0', attributes: { source: 'blitzortung', latitude: 50.75, longitude: lon, publication_date: t(min) } }];
+  const states = Object.fromEntries([g(1, 7.20, 25), g(2, 7.21, 24), g(3, 7.20, 22), g(4, 7.30, 4), g(5, 7.31, 3), g(6, 7.30, 2), g(7, 8.2, 1)]);
+  const l = lightning(states, now, home);
+  const s = stormInfo(l.strikes, home, 30, 30);
+  assert.equal(s.count, 6); // der Blitz 75 km weg zählt nicht
+  assert.equal(s.nearest.dir, 'O');
+  assert.ok(s.nearest.dist > 10 && s.nearest.dist < 12);
+  assert.equal(s.move.dir, 'O');
+  assert.ok(s.move.kmh > 15 && s.move.kmh < 40);
+  assert.equal(s.bins.length, 30);
+  assert.equal(s.bins.reduce((a, b) => a + b, 0), 6);
+  assert.equal(s.cnt15, 3);
+  assert.equal(stormInfo(l.strikes, home, 3, 30), null);
+  assert.equal(stormInfo(l.strikes, home, 30, 1), null);
+  assert.equal(dir8(0, 1), 'N');
+  assert.equal(dir8(-1, -1), 'SW');
+});
+
+test('Blitz-Kachel: Himmelsrichtung nach Norden', () => {
+  const home = { lat: 50.75, lon: 7.14 };
+  const s = stormInfo([{ lat: 50.94, lon: 6.96, age: 2, dist: 24 }], home, 30, 30);
+  assert.equal(s.nearest.dir, 'NW');
+  assert.ok(s.strikes[0].y > 0);
+});
