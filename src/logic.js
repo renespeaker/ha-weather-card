@@ -573,3 +573,46 @@ export function lightning(states, now, home, maxMin = 60) {
   }
   return { strikes, nearest, count: strikes.length, recent: recent.length, trend };
 }
+
+// Blitz-Kachel: Kennzahlen zu den Blitzen im Umkreis (radiusKm) der letzten maxAge Minuten.
+// strikes kommen aus lightning(); zurück kommt null, wenn im Umkreis nichts blitzt.
+const DIRS8 = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
+export function dir8(dx, dy) {
+  const deg = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
+  return DIRS8[Math.round(deg / 45) % 8];
+}
+
+export function stormInfo(strikes, home, radiusKm = 30, maxAge = 30) {
+  if (!Array.isArray(strikes) || !home) return null;
+  const list = strikes.filter((s) => s.dist <= radiusKm && s.age <= maxAge).map((s) => {
+    const o = gridOffsetKm(home.lat, home.lon, s.lat, s.lon);
+    return { ...s, x: o.dx, y: -o.dy }; // y nach Norden positiv
+  });
+  if (!list.length) return null;
+  const newest = Math.min(...list.map((s) => s.age));
+  const pool = list.filter((s) => s.age <= Math.max(5, newest + 0.01));
+  const near = pool.reduce((a, s) => (s.dist < a.dist ? s : a), pool[0]);
+  const bins = Array.from({ length: Math.max(1, Math.round(maxAge)) }, () => 0);
+  for (const s of list) bins[bins.length - 1 - Math.min(bins.length - 1, Math.max(0, Math.floor(s.age)))] += 1;
+  const cnt15 = list.filter((s) => s.age <= 15).length;
+  const prev15 = list.filter((s) => s.age > 15 && s.age <= 30).length;
+  // Zug: Schwerpunkt der jüngsten gegen den der älteren Blitze
+  const centre = (l) => ({ x: l.reduce((a, s) => a + s.x, 0) / l.length, y: l.reduce((a, s) => a + s.y, 0) / l.length, age: l.reduce((a, s) => a + s.age, 0) / l.length });
+  const young = list.filter((s) => s.age <= 10);
+  const old = list.filter((s) => s.age > 10);
+  let move = null;
+  if (young.length >= 3 && old.length >= 3) {
+    const a = centre(young);
+    const b = centre(old);
+    const dt = (b.age - a.age) / 60;
+    const dx = a.x - b.x;
+    const dy = a.y - b.y;
+    const kmh = dt > 0 ? Math.hypot(dx, dy) / dt : 0;
+    if (kmh >= 5 && kmh <= 150) move = { dir: dir8(dx, dy), kmh, dx, dy, from: { x: a.x, y: a.y } };
+  }
+  return {
+    strikes: list, count: list.length, cnt15, prev15, bins, newest,
+    nearest: { dist: near.dist, age: near.age, dir: dir8(near.x, near.y) },
+    move,
+  };
+}

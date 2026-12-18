@@ -3,9 +3,11 @@ import {
   next12Hours, compass, fmtNum, hhmm, WET_MMH, discoverSensors, warningInfo, beaufort, toKmh,
   uvLevel, sunWindow, dailyBuckets, pressureTrend, tempColor, woRadarUrl, openMeteoUrls, parseOmHourly,
   parseAir, aqiLevel, dwdPollen, LEVELS, MOON, moonShape, overpassUrl, pickPlaces, hints, lightning,
+  stormInfo,
 } from './logic.js';
 
-const VERSION = '0.4.1';
+const VERSION = '0.5.0';
+const ARROWS = { N: '↑', NO: '↗', O: '→', SO: '↘', S: '↓', SW: '↙', W: '←', NW: '↖' };
 const OM_REFRESH_MS = 30 * 60000;
 const LVL_COLORS = ['var(--line)', '#8CCB6A', '#F2B544', '#E5533D'];
 const AQI_COLORS = ['#3FB27F', '#8CCB6A', '#F2C744', '#F08A3C', '#D64545', '#9B4DCA'];
@@ -193,6 +195,29 @@ ha-icon{--mdc-icon-size:34px;color:var(--muted)}
 .pi b{font-size:13px}
 .pi .seg i{height:7px}
 .pi .s{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+button.tab.st{border-color:var(--bad);color:var(--bad)}
+button.tab.st.on{background:var(--bad);color:#fff}
+button.tab.st::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:6px;vertical-align:1px;animation:blink 1.2s infinite}
+@keyframes blink{50%{opacity:.25}}
+.stm{align-self:stretch;width:100%;display:flex;flex-direction:column;gap:10px;min-height:0}
+.stm .top{flex:1;min-height:0;display:flex;gap:12px}
+.stm .mapw{height:100%;aspect-ratio:1;position:relative;border-radius:10px;overflow:hidden;background:var(--map);flex:none}
+.stm .mapw canvas{position:absolute;inset:0;width:100%;height:100%;opacity:.35}
+.stm .mapw svg{position:absolute;inset:0;width:100%;height:100%}
+.stm .mapw text{font-family:inherit}
+.stm .side{flex:1;min-width:0;display:flex;flex-direction:column;gap:8px}
+.stm .st{background:var(--inner);border-radius:10px;padding:8px 12px}
+.stm .st .k{font-size:12px;color:var(--muted)}
+.stm .st .v{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stm .st .v small{font-size:13px;font-weight:500;color:var(--muted);margin-left:4px}
+.stm .st.hot{background:rgba(214,69,69,.12)}
+.stm .st.hot .v{color:var(--bad)}
+.stm .lgd{display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11px;color:var(--muted)}
+.stm .lgd i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--bad);margin-right:4px;vertical-align:-1px}
+.stm .hist{flex:none;display:flex;align-items:flex-end;gap:2px;height:46px;border-bottom:1px solid var(--line)}
+.stm .hist i{flex:1;background:var(--bad);border-radius:2px 2px 0 0;min-height:2px}
+.stm .ax{flex:none;display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:-6px}
+.stm .note{flex:none;font-size:11px;color:var(--muted);margin-top:-4px}
 `;
 
 const PLAY = '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg>';
@@ -233,6 +258,8 @@ class HaWeatherCard extends HTMLElement {
       auto_places: true,
       hints: true,
       lightning: true,
+      lightning_km: 30,
+      lightning_max_age: 30,
       radar_km: 80,
       radar_url: 'https://api.brightsky.dev/radar',
       places: [],
@@ -294,7 +321,12 @@ class HaWeatherCard extends HTMLElement {
       const b = ev.target.closest && ev.target.closest('button[data-tab]');
       if (!b) return;
       const [kind, val] = b.dataset.tab.split(':');
-      if (kind === 'radar') {
+      if (kind === 'radar' && val === 'storm') {
+        this._showStorm = true;
+        this._cv = null;
+        this._woKey = null;
+      } else if (kind === 'radar') {
+        this._showStorm = false;
         this._rsrc = val;
         try { localStorage.setItem('ha-weather-card.radar', val); } catch (e) { /* egal */ }
         this._cv = null;
@@ -497,7 +529,20 @@ class HaWeatherCard extends HTMLElement {
 
   _lightning() {
     if (!this._config.lightning) return null;
-    return lightning(this._hass.states, new Date(), this._home());
+    return lightning(this._hass.states, new Date(), this._home(), Math.max(60, this._maxAge()));
+  }
+
+  _maxAge() {
+    return Math.min(120, Math.max(5, Number(this._config.lightning_max_age) || 30));
+  }
+
+  // Blitze im Umkreis lightning_km; null, wenn dort in den letzten lightning_max_age Minuten nichts war
+  _storm() {
+    const l = this._lightning();
+    if (!l) return null;
+    const km = Math.min(100, Math.max(5, Number(this._config.lightning_km) || 30));
+    const s = stormInfo(l.strikes, this._home(), km, this._maxAge());
+    return s ? { ...s, km, trend: l.trend } : null;
   }
 
   // Open-Meteo-Wert zur Stunde t
@@ -674,8 +719,11 @@ class HaWeatherCard extends HTMLElement {
     const list = [];
     const l = this._lightning();
     if (l) {
-      const where = l.nearest < 1.5 ? 'direkt hier' : `${fmtNum(l.nearest)} km entfernt`;
-      list.push({ tone: l.nearest < 15 ? 'bad' : 'warn', text: `Gewitter ${where}${l.trend < 0 ? ', zieht heran' : l.trend > 0 ? ', zieht ab' : ''}` });
+      // mit Blitz-Kachel dieselbe Entfernung wie dort (jüngste Blitze), sonst der nächste der letzten Stunde
+      const st = this._storm();
+      const d = st ? st.nearest.dist : l.nearest;
+      const where = d < 1.5 ? 'direkt hier' : `${fmtNum(d)} km entfernt`;
+      list.push({ tone: d < 15 ? 'bad' : 'warn', text: `Gewitter ${where}${l.trend < 0 ? ', zieht heran' : l.trend > 0 ? ', zieht ab' : ''}` });
     }
     if (c.hints) {
       const inSt = (id) => { const s = this._st(id); return s ? num(s.state) : null; };
@@ -1042,8 +1090,23 @@ class HaWeatherCard extends HTMLElement {
     const el = this._el;
     const r = this._radar;
     const home = this._home();
-    el.rtabs.innerHTML = this._config.radar ? [['wetteronline', 'WetterOnline'], ['dwd', 'DWD']]
-      .map(([k, n]) => `<button class="tab${this._rsrc === k ? ' on' : ''}" data-tab="radar:${k}">${n}</button>`).join('') : '';
+    // Blitz-Kachel: schaltet sich bei Blitzen im Umkreis selbst ein und nach dem letzten wieder aus
+    const st = this._storm();
+    if (st && !this._stormOn) this._showStorm = true;
+    this._stormOn = !!st;
+    if (!st) this._showStorm = false;
+    const storm = st && this._showStorm;
+    el.rtabs.innerHTML = (this._config.radar ? [['wetteronline', 'WetterOnline'], ['dwd', 'DWD']] : [])
+      .map(([k, n]) => `<button class="tab${!storm && this._rsrc === k ? ' on' : ''}" data-tab="radar:${k}">${n}</button>`).join('')
+      + (st ? `<button class="tab st${storm ? ' on' : ''}" data-tab="radar:storm">Blitze</button>` : '');
+    el.rttl.style.color = storm ? 'var(--bad)' : '';
+    if (storm) {
+      el.ctl.hidden = true;
+      this._woKey = null;
+      this._cv = null;
+      this._renderStorm(st);
+      return;
+    }
     if (!this._config.radar) {
       el.rttl.textContent = 'Radar';
       el.rbox.innerHTML = '<div class="msg">Radar ist ausgeschaltet</div>';
@@ -1121,7 +1184,7 @@ class HaWeatherCard extends HTMLElement {
       const [x, y] = xy(b.lat, b.lon);
       if (x < 0 || y < 0 || x > r.w || y > r.h) return '';
       const op = Math.max(0.35, 1 - b.age / 60).toFixed(2);
-      return `<path d="M${(x + 0.3).toFixed(1)} ${(y - 1.6).toFixed(1)}l-1.2 1.8h1l-0.5 1.4 1.6-2h-1l0.6-1.2z" fill="#F2B544" stroke="#0F1418" stroke-width=".15" opacity="${op}"/>`;
+      return `<path d="M${(x + 0.3).toFixed(1)} ${(y - 1.6).toFixed(1)}l-1.2 1.8h1l-0.5 1.4 1.6-2h-1l0.6-1.2z" fill="var(--bad)" stroke="var(--card)" stroke-width=".15" opacity="${op}"/>`;
     }).join('') : '';
     return `<svg viewBox="0 0 ${r.w} ${r.h}" aria-hidden="true">${rings}${lines}${places}${bolts}
       <text x="2" y="4" style="font-size:2.2px;font-weight:700;fill:var(--muted)">N ↑</text>
@@ -1135,7 +1198,22 @@ class HaWeatherCard extends HTMLElement {
     const nowIdx = nearestIndex(r.frames, Date.now());
     const idx = Math.max(0, Math.min(r.frames.length - 1, this._frame ?? nowIdx));
     const f = r.frames[idx];
-    const octx = this._off.getContext('2d');
+    this._paint(this._off, r, f);
+    const ctx = this._cv.getContext('2d');
+    ctx.clearRect(0, 0, this._cv.width, this._cv.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(this._off, 0, 0, this._cv.width, this._cv.height);
+    this._el.sl.value = String(idx);
+    this._el.tc.textContent = hhmm(f.t);
+    const stale = Date.now() - r.fetched > RADAR_STALE_MS;
+    const kind = idx === nowIdx ? 'jetzt' : f.t > Date.now() ? 'Vorhersage' : 'Rückblick';
+    this._el.rttl.textContent = `Radar DWD · ${hhmm(f.t)} · ${kind}${stale ? ` · Stand ${hhmm(r.fetched)}` : ''}`;
+  }
+
+  // Radarbild f als Pixel in die Leinwand off (r.w × r.h)
+  _paint(off, r, f) {
+    const octx = off.getContext('2d');
     const img = octx.createImageData(r.w, r.h);
     for (let y = 0; y < r.h; y++) {
       const row = f.grid[y] || [];
@@ -1149,16 +1227,98 @@ class HaWeatherCard extends HTMLElement {
       }
     }
     octx.putImageData(img, 0, 0);
-    const ctx = this._cv.getContext('2d');
-    ctx.clearRect(0, 0, this._cv.width, this._cv.height);
+  }
+
+  _renderStorm(s) {
+    const el = this._el;
+    const now = new Date();
+    el.rttl.textContent = `Gewitter-Radar · Blitzortung · ${hhmm(now)}`;
+    const R = s.km;
+    const V = R * 2.2;
+    const h = V / 2;
+    const fs = V * 0.034;
+    const home = this._home();
+    const ok = (p) => p && num(p.lat) !== null && num(p.lon) !== null;
+    const xy = (lat, lon) => { const o = gridOffsetKm(home.lat, home.lon, Number(lat), Number(lon)); return [o.dx, o.dy]; };
+    const lab = (x, y, t, bold) => `<text x="${(x + fs * 0.5).toFixed(2)}" y="${(y + fs * 0.35).toFixed(2)}" font-size="${fs.toFixed(2)}"${bold ? ' font-weight="700"' : ''} fill="var(--text)" paint-order="stroke" stroke="var(--map)" stroke-width="${(fs * 0.25).toFixed(2)}">${esc(t)}</text>`;
+    let g = '';
+    for (const k of [R / 3, (2 * R) / 3, R].map((v) => Math.round(v))) {
+      g += `<circle cx="0" cy="0" r="${k}" fill="none" stroke="var(--muted)" stroke-opacity=".5" stroke-width="${(V / 400).toFixed(2)}" stroke-dasharray="${(V / 90).toFixed(2)} ${(V / 70).toFixed(2)}"/>`;
+      g += `<text x="${(k * 0.71 + fs * 0.2).toFixed(2)}" y="${(-k * 0.71 - fs * 0.3).toFixed(2)}" font-size="${(fs * 0.85).toFixed(2)}" fill="var(--muted)">${k} km</text>`;
+    }
+    for (const ln of Array.isArray(this._config.lines) ? this._config.lines : []) {
+      const pts = (Array.isArray(ln && ln.points) ? ln.points : []).map((p) => ({ lat: p.lat ?? p[0], lon: p.lon ?? p[1] })).filter(ok).map((p) => xy(p.lat, p.lon).map((v) => v.toFixed(2)).join(','));
+      if (pts.length > 1) g += `<polyline points="${pts.join(' ')}" fill="none" stroke="var(--rain)" stroke-opacity=".5" stroke-width="${(V / 130).toFixed(2)}" stroke-linejoin="round" stroke-linecap="round"/>`;
+    }
+    for (const p of this._places().filter(ok)) {
+      const [x, y] = xy(p.lat, p.lon);
+      if (Math.abs(x) > h * 0.92 || Math.abs(y) > h * 0.92) continue;
+      g += `<circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="${(V / 180).toFixed(2)}" fill="var(--text)"/>${lab(x, y, p.name)}`;
+    }
+    const op = (a) => (a < 5 ? 1 : a < 10 ? 0.65 : a < 20 ? 0.4 : 0.2);
+    const sorted = [...s.strikes].sort((a, b) => b.age - a.age);
+    for (const b of sorted) {
+      const x = b.x;
+      const y = -b.y;
+      const big = b.age < 5;
+      g += `<circle cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="${(V / (big ? 110 : 150)).toFixed(2)}" fill="var(--bad)" opacity="${op(b.age)}"${big ? ` stroke="var(--card)" stroke-width="${(V / 600).toFixed(2)}"` : ''}/>`;
+    }
+    // Aufblitzen: frische Einschläge (unter 1 Min.) und der neueste bekommen einen pulsierenden Ring
+    for (const b of sorted.filter((x, i) => x.age < 1 || i === sorted.length - 1)) {
+      g += `<circle cx="${b.x.toFixed(2)}" cy="${(-b.y).toFixed(2)}" r="1" fill="none" stroke="var(--bad)" stroke-width="${(V / 250).toFixed(2)}"><animate attributeName="r" values="${(V / 120).toFixed(2)};${(V / 30).toFixed(2)}" dur="1.6s" repeatCount="indefinite"/><animate attributeName="opacity" values="1;0" dur="1.6s" repeatCount="indefinite"/></circle>`;
+    }
+    if (s.move) {
+      const len = V / 12;
+      const n = Math.hypot(s.move.dx, s.move.dy) || 1;
+      const x1 = s.move.from.x;
+      const y1 = -s.move.from.y;
+      const x2 = x1 + (s.move.dx / n) * len;
+      const y2 = y1 - (s.move.dy / n) * len;
+      g += `<defs><marker id="sar" markerWidth="4" markerHeight="4" refX="2.5" refY="2" orient="auto" markerUnits="strokeWidth"><path d="M0,0 L4,2 L0,4 z" fill="var(--text)"/></marker></defs>`;
+      g += `<line x1="${x1.toFixed(2)}" y1="${y1.toFixed(2)}" x2="${x2.toFixed(2)}" y2="${y2.toFixed(2)}" stroke="var(--text)" stroke-width="${(V / 160).toFixed(2)}" marker-end="url(#sar)"/>`;
+    }
+    g += `<circle cx="0" cy="0" r="${(V / 50).toFixed(2)}" fill="var(--temp)" stroke="var(--card)" stroke-width="${(V / 130).toFixed(2)}"/>`;
+    if (this._config.home_label) g += lab(V / 60, -V / 30, this._config.home_label, true);
+    g += `<text x="${(-h + fs * 0.6).toFixed(2)}" y="${(-h + fs * 1.4).toFixed(2)}" font-size="${fs.toFixed(2)}" font-weight="700" fill="var(--muted)">N ↑</text>`;
+
+    const n = s.nearest;
+    const ago = n.age < 1 ? 'gerade eben' : `vor ${fmtNum(Math.round(n.age))} Min.`;
+    const more = s.prev15 > 0 ? (s.cnt15 > s.prev15 * 1.2 ? '↑ mehr' : s.cnt15 < s.prev15 * 0.8 ? '↓ weniger' : 'gleich viele') : '';
+    const trend = s.trend < 0 ? 'kommt näher' : s.trend > 0 ? 'zieht ab' : 'bleibt etwa';
+    const A = this._maxAge();
+    const ages = [[5, '0–5 Min.'], [10, '5–10'], [20, '10–20'], [A, `20–${A}`]].filter(([a], i) => i === 0 || a <= A || i === 3);
+    const mx = Math.max(1, ...s.bins);
+    const t0 = new Date(now.getTime() - A * 60000);
+    const mid = new Date(now.getTime() - (A / 2) * 60000);
+    el.rbox.innerHTML = `<div class="stm"><div class="top">
+        <div class="mapw"><canvas width="${Math.round(V * 4)}" height="${Math.round(V * 4)}"></canvas><svg viewBox="${-h} ${-h} ${V} ${V}" aria-hidden="true">${g}</svg><span class="src" style="left:8px;right:auto">Umkreis ${R} km</span></div>
+        <div class="side">
+          <div class="st hot"><div class="k">Nächster Blitz</div><div class="v">${n.dist < 1.5 ? 'direkt hier' : `${fmtNum(n.dist)} km`}<small>${n.dir} · ${ago}</small></div></div>
+          <div class="st"><div class="k">Blitze letzte 15 Min.</div><div class="v">${s.cnt15}<small>${more}</small></div></div>
+          <div class="st"><div class="k">Zugrichtung</div><div class="v">${s.move ? `${ARROWS[s.move.dir]} ${s.move.dir}<small>~${fmtNum(Math.round(s.move.kmh / 5) * 5)} km/h</small>` : '–<small>noch unklar</small>'}</div></div>
+          <div class="st${s.trend < 0 ? ' hot' : ''}"><div class="k">Trend</div><div class="v">${trend}</div></div>
+          <div class="lgd">${ages.map(([a, t]) => `<span><i style="opacity:${op(a - 0.1)}"></i>${t}</span>`).join('')}</div>
+        </div></div>
+      <h2>Blitze pro Minute · letzte ${A} Min.</h2>
+      <div class="hist">${s.bins.map((b) => `<i style="height:${b ? Math.max(6, (b / mx) * 100) : 0}%"></i>`).join('')}</div>
+      <div class="ax"><span>${hhmm(t0)}</span><span>${hhmm(mid)}</span><span>jetzt</span></div>
+      <div class="note">Erscheint nur bei Blitzen im Umkreis von ${R} km und schaltet ${A} Min. nach dem letzten Blitz zurück aufs Regenradar.</div></div>`;
+    this._drawStormRain(V);
+  }
+
+  // Regen der aktuellen DWD-Minute blass unter die Blitze legen
+  _drawStormRain(V) {
+    const r = this._radar;
+    const cv = this._el.rbox.querySelector('.stm canvas');
+    if (!r || !cv || Date.now() - r.fetched > RADAR_STALE_MS) return;
+    const f = r.frames[nearestIndex(r.frames, Date.now())];
+    const off = document.createElement('canvas');
+    off.width = r.w;
+    off.height = r.h;
+    this._paint(off, r, f);
+    const ctx = cv.getContext('2d');
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(this._off, 0, 0, this._cv.width, this._cv.height);
-    this._el.sl.value = String(idx);
-    this._el.tc.textContent = hhmm(f.t);
-    const stale = Date.now() - r.fetched > RADAR_STALE_MS;
-    const kind = idx === nowIdx ? 'jetzt' : f.t > Date.now() ? 'Vorhersage' : 'Rückblick';
-    this._el.rttl.textContent = `Radar DWD · ${hhmm(f.t)} · ${kind}${stale ? ` · Stand ${hhmm(r.fetched)}` : ''}`;
+    ctx.drawImage(off, r.pos.x + 0.5 - V / 2, r.pos.y + 0.5 - V / 2, V, V, 0, 0, cv.width, cv.height);
   }
 
   _startPlay() {
@@ -1241,6 +1401,8 @@ const EDITOR_SCHEMA = [
       { name: 'auto_places', selector: { boolean: {} } },
       { name: 'hints', selector: { boolean: {} } },
       { name: 'lightning', selector: { boolean: {} } },
+      { name: 'lightning_km', selector: { number: { min: 5, max: 100, step: 5, unit_of_measurement: 'km', mode: 'slider' } } },
+      { name: 'lightning_max_age', selector: { number: { min: 5, max: 120, step: 5, unit_of_measurement: 'Min.', mode: 'slider' } } },
       { name: 'auto_sensors', selector: { boolean: {} } },
     ] },
   ] },
@@ -1251,9 +1413,9 @@ const EDITOR_LABELS = {
   pressure: 'Luftdruck', wind_speed: 'Wind', wind_gust: 'Böen', uv_index: 'UV-Index', rain_sensor: 'Regen (mm/h, für 7 Tage)', warnings: 'DWD-Warnungen',
   moon: 'Mondphase', indoor_temperature: 'Temperatur drinnen (für Lüften)', indoor_humidity: 'Luftfeuchte drinnen (für Lüften)',
   radar: 'Radar und Minutenregen', open_meteo: 'Open-Meteo (Wind, UV, Pollen)', pollen: 'Pollen und Luft', auto_places: 'Orte im Radar automatisch',
-  hints: 'Alltagshinweise (Glätte, Wäsche, Lüften)', lightning: 'Gewitter aus Blitzortung', auto_sensors: 'OpenWeatherMap-Sensoren automatisch finden',
+  hints: 'Alltagshinweise (Glätte, Wäsche, Lüften)', lightning: 'Gewitter aus Blitzortung', lightning_km: 'Blitz-Radar ab Umkreis', lightning_max_age: 'Blitze zeigen bis Alter', auto_sensors: 'OpenWeatherMap-Sensoren automatisch finden',
 };
-const EDITOR_DEFAULTS = { theme: 'light', radar_source: 'wetteronline', radar_km: 80, days: 5, tiles: 6, radar: true, open_meteo: true, pollen: true, auto_places: true, hints: true, lightning: true, auto_sensors: true };
+const EDITOR_DEFAULTS = { theme: 'light', radar_source: 'wetteronline', radar_km: 80, days: 5, tiles: 6, radar: true, open_meteo: true, pollen: true, auto_places: true, hints: true, lightning: true, lightning_km: 30, lightning_max_age: 30, auto_sensors: true };
 
 class HaWeatherCardEditor extends HTMLElement {
   setConfig(config) {
