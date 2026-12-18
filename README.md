@@ -2,17 +2,17 @@
 
 Eine Wetterseite für Home Assistant, gebaut für ein Wall Panel (1280 × 1024, quer). Eine einzige Karte füllt die ganze Ansicht und beantwortet im Vorbeigehen: Regnet es, wann hört es auf oder fängt es an, wie kalt ist es, wie werden die nächsten Tage.
 
-![Vorschau mit Beispieldaten, hell](docs/vorschau.png)
+![Vorschau mit Beispieldaten, hell, DWD-Radar](docs/vorschau.png)
 
-![Vorschau mit Beispieldaten, dunkel](docs/vorschau-dunkel.png)
+![Vorschau mit Beispieldaten, dunkel, WetterOnline-Radar](docs/vorschau-dunkel.png)
 
-![Vorschau mit Warnung, DWD-Radar und Winddiagramm](docs/vorschau-wind.png)
+![Vorschau mit Warnung und Winddiagramm](docs/vorschau-wind.png)
 
-![Vorschau mit Gewitter und automatischen Orten](docs/vorschau-gewitter.png)
+![Vorschau mit Gewitter in der Ferne](docs/vorschau-gewitter.png)
 
-*Vorschau mit Beispieldaten; Radarbild und WetterOnline-Fläche sind hier simuliert.*
+*Vorschau mit ausgedachten Beispieldaten: Standort, Orte, Fluss, Radar und Blitze sind erfunden, die WetterOnline-Fläche ist ein Platzhalter.*
 
-Seit 0.3.0 kommen WetterOnline-Radar, Open-Meteo (Wind, Regenwahrscheinlichkeit, UV, Pollen, Luftqualität) und die Mondphase dazu, Schriftgrößen wie bei Start- und Verkehrskarte. Seit 0.2.0 hat die Karte dasselbe Aussehen wie die Startseite (`ha-start2-card`): gleiche Farben, Schrift, Kartenecken und Überschriften, hell und dunkel. Sie ist fest auf 1280 × 1024 entworfen und skaliert sich als Ganzes auf die Fläche, die sie bekommt, ohne Rollbalken.
+Die Karte hat dasselbe Aussehen wie die anderen Wall-Panel-Karten (`ha-start2-card`, `ha-traffic-card`, `ha-cam-card` …): gleiche Kopfzeile, Farben, Schrift, Kartenecken und Überschriften, hell und dunkel, siehe [docs/design-system.md](docs/design-system.md). Sie ist fest auf 1280 × 1024 entworfen und skaliert sich als Ganzes auf die Fläche, die sie bekommt, ohne Rollbalken.
 
 ## Was die Karte zeigt
 
@@ -20,7 +20,6 @@ Seit 0.3.0 kommen WetterOnline-Radar, Open-Meteo (Wind, Regenwahrscheinlichkeit,
 - **Regen in den nächsten 60 Minuten:** Balken in 5-Minuten-Schritten aus dem Radar des Deutschen Wetterdienstes, daneben der Regen der letzten 7 Tage mit Wert je Tag.
 - **Radar:** umschaltbar zwischen **WetterOnline** (eingebettetes Regenradar von wetteronline.de, Standard) und **DWD** (eigene Zeichnung, eine Stunde Rückblick und bis zu zwei Stunden Vorhersage, Schieber und Abspielknopf). Die Wahl bleibt am Gerät gespeichert.
 - **Pollen und Luft:** EU-Luftqualitätsindex und Pollenbelastung jetzt und morgen aus Open-Meteo (CAMS), oder aus den Sensoren der Integration „DWD Pollenflug“, wenn es sie gibt.
-- **Nächste 12 Stunden** und **nächste Tage** aus der Wetter-Entität.
 - **Nächste 12 Stunden:** drei Diagramme zum Umschalten: Temperatur, Niederschlag (Menge und Wahrscheinlichkeit) und Wind (Mittelwind, Böen, Richtung). Nach zwei Minuten springt die Ansicht auf Temperatur zurück.
 - **Nächste Tage:** Symbol, Regenmenge und -wahrscheinlichkeit, Temperaturspanne als farbiger Balken (blau kalt, gelb mild, orange warm).
 - **Kacheln:** Wind mit Kompass und Beaufort, Luftfeuchte mit Taupunkt, Luftdruck mit 3-Stunden-Tendenz, Sonne mit Tagbogen, UV-Index, dazu eigene Sensoren, Bewölkung und Sicht, solange Platz ist.
@@ -28,7 +27,8 @@ Seit 0.3.0 kommen WetterOnline-Radar, Open-Meteo (Wind, Regenwahrscheinlichkeit,
 - **Gewitter live** aus der Integration „Blitzortung“: Blitze der letzten Stunde als Symbole im DWD-Radar und ein Hinweis wie „Gewitter 8 km entfernt, zieht heran“.
 - **Gewitter-Radar:** Blitzt es im Umkreis (Standard 30 km), erscheint in der Radar-Kachel der Knopf **Blitze** und schaltet von selbst auf eine eigene Blitzkarte um: Blitze als rote Punkte, die mit dem Alter blasser werden, neue Einschläge blitzen kurz auf, darunter blass der Regen. Daneben stehen der nächste Blitz (Entfernung, Richtung, wie lange her), die Zahl der Blitze in 15 Minuten, Zugrichtung mit Tempo und der Trend, darunter die Blitze pro Minute. Ist der letzte Blitz älter als `lightning_max_age` Minuten, geht die Kachel zurück aufs Regenradar. WetterOnline und DWD bleiben per Knopf wählbar. Der Knopf **Blitze** ist immer da: ohne Gewitter zeigt er die leere Blitzkarte und springt nach zwei Minuten zurück aufs Regenradar.
 
-![Gewitter-Radar](docs/vorschau-blitze.png)
+  ![Gewitter-Radar](docs/vorschau-blitze.png)
+
 - **Orte im Radar automatisch** aus OpenStreetMap rund um den Standort von Home Assistant; `places` im YAML ersetzt sie.
 - **Amtliche Warnungen** des DWD als farbiges Band ganz oben, nur wenn eine Warnung gilt.
 
@@ -38,7 +38,7 @@ Fällt eine Quelle aus, zeigt das Feld einen ruhigen Ersatz: ohne Radar erschein
 
 1. HACS → Menü oben rechts → **Benutzerdefinierte Repositories**.
 2. `https://github.com/renespeaker/ha-weather-card` eintragen, Typ **Dashboard**.
-3. „Wetterkarte fürs Wall Panel“ herunterladen und den Browser neu laden.
+3. „ha-weather-card“ herunterladen und den Browser neu laden.
 
 Ohne HACS: `dist/ha-weather-card.js` nach `/config/www/` kopieren und unter Einstellungen → Dashboards → Ressourcen als `/local/ha-weather-card.js` (JavaScript-Modul) eintragen.
 
@@ -55,10 +55,10 @@ cards:
   - type: custom:ha-weather-card
     entity: weather.forecast_home
     theme: light
-    home_label: Vilich
+    home_label: Zuhause
     radar_km: 80
-    lines:
-      - points: [[50.565, 7.275], [50.578, 7.23], [50.645, 7.215], [50.675, 7.19], [50.735, 7.11], [50.775, 7.07], [50.826, 7.0], [50.885, 7.03], [50.938, 6.97], [51.02, 6.97], [51.1, 6.85]]
+    lines:                  # optional, z. B. ein Fluss: Punkte als [Breite, Länge]
+      - points: [[50.82, 10.12], [50.93, 10.04], [51.0, 9.99], [51.08, 9.96], [51.18, 9.9]]
 ```
 
 ## Einrichten ohne YAML
@@ -123,17 +123,17 @@ Die Luftdrucktendenz und die 7-Tage-Balken kommen aus der Langzeitstatistik von 
 
 ## Datenquellen
 
-- [OpenStreetMap](https://www.openstreetmap.org/copyright) über die Overpass-API: Ortsnamen fürs Radar, einmal abgerufen und 30 Tage am Gerät gespeichert.
-- Blitzortung: über die gleichnamige HACS-Integration, falls eingerichtet.
-- WetterOnline: nur das eingebettete Radar. WetterOnline bietet keine offene Daten-Schnittstelle, Zahlen kommen deshalb nicht von dort.
-- [Open-Meteo](https://open-meteo.com/): Stundenwerte für Wind, Böen, Windrichtung, Regenwahrscheinlichkeit und UV, wo die Wetter-Entität sie nicht hat; Pollen und Luftqualität aus CAMS. Frei für private Nutzung, ohne Schlüssel. Pollen gibt es nur in Europa und nur in der Saison.
-
 - Wetter und Vorhersage: die angegebene Wetter-Entität in Home Assistant.
 - Radar und Minutenwerte: [Bright Sky](https://brightsky.dev/) mit dem Radarprodukt RV des Deutschen Wetterdienstes, 1-km-Raster, alle 5 Minuten, ohne Schlüssel. Der Browser des Panels ruft die Daten direkt ab und braucht dafür Internetzugang. Abdeckung: Deutschland.
+- [Open-Meteo](https://open-meteo.com/): Stundenwerte für Wind, Böen, Windrichtung, Regenwahrscheinlichkeit und UV, wo die Wetter-Entität sie nicht hat; Pollen und Luftqualität aus CAMS. Frei für private Nutzung, ohne Schlüssel. Pollen gibt es nur in Europa und nur in der Saison.
+- WetterOnline: nur das eingebettete Radar. WetterOnline bietet keine offene Daten-Schnittstelle, Zahlen kommen deshalb nicht von dort.
+- Blitzortung: über die gleichnamige HACS-Integration, falls eingerichtet.
+- [OpenStreetMap](https://www.openstreetmap.org/copyright) über die Overpass-API: Ortsnamen fürs Radar, einmal abgerufen und 30 Tage am Gerät gespeichert.
 
 ## Entwicklung
 
 ```
-npm test        # Tests der Rechenlogik
-npm run build   # erzeugt dist/ha-weather-card.js aus src/
+npm test               # Tests der Rechenlogik
+npm run build          # erzeugt dist/ha-weather-card.js aus src/
+node test/preview.mjs  # Vorschaubilder in docs/ (braucht Playwright)
 ```
