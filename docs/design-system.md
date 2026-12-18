@@ -1,6 +1,6 @@
 # Gemeinsames Aussehen der Wall-Panel-Karten
 
-Gilt für `ha-start2-card` (Vorlage) und `ha-weather-card`; `ha-traffic-card` soll folgen.
+Gilt für `ha-start2-card` (Vorlage), `ha-weather-card` und `ha-cam-card`; `ha-traffic-card` soll folgen.
 
 - **Fläche:** fest 1280 × 1024 entworfen, als Ganzes per `transform: scale()` auf die verfügbare Fläche skaliert und mittig gesetzt. Kein Scrollen.
 - **Raster:** 16 px Rand, 12 px Abstand zwischen Karten, Kartenecken 12 px, innere Felder 8–10 px.
@@ -20,5 +20,7 @@ Gilt für `ha-start2-card` (Vorlage) und `ha-weather-card`; `ha-traffic-card` so
 | `--good` / `--warn` / `--bad` | #1E9E7A / #C98A00 / #D64545 | #5FD4B1 / #F2B544 / #FF6B6B | Zustände |
 | `--rain` | #3D8FE6 | #6CB6FF | nur Niederschlag |
 | `--temp` | #E07B39 | #FF9F5A | Temperaturkurve |
+| `--motion` | #E07B39 | #FF9F5A | Bewegung (Kamerakarte, gleiche Werte wie `--temp`) |
+| `--ring` | #7C4DDB | #B49CFF | nur Klingel (Kamerakarte) |
 
-Knöpfe: 44–46 px hoch, Rand `--border`, Ecken 10 px. Ein Blau steht nur für Regen.
+Knöpfe: 44–46 px hoch, Rand `--border`, Ecken 10 px. Ein Blau steht nur für Regen, Violett nur für die Klingel. Eine neue Bedeutung bekommt eine eigene Farbe, statt eine belegte zu teilen.
