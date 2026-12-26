@@ -6,7 +6,7 @@ import {
   stormInfo,
 } from './logic.js';
 
-const VERSION = '0.5.2';
+const VERSION = '0.5.3';
 const ARROWS = { N: '↑', NO: '↗', O: '→', SO: '↘', S: '↓', SW: '↙', W: '←', NW: '↖' };
 const OM_REFRESH_MS = 30 * 60000;
 const LVL_COLORS = ['var(--line)', '#8CCB6A', '#F2B544', '#E5533D'];
@@ -111,6 +111,9 @@ button.tab.on{border-color:var(--text);background:var(--text);color:var(--card)}
 .num{font-weight:700;font-variant-numeric:tabular-nums}
 .full{grid-column:1 / -1}
 #warn{grid-row:1}#now{grid-row:2}.col{grid-row:3}#sts{grid-row:4}
+/* Ohne Warnung keine leere Zeile samt Abstand über dem Kopf */
+.stage:not(.haswarn){grid-template-rows:112px minmax(0,1fr) 116px}
+.stage:not(.haswarn) #now{grid-row:1}.stage:not(.haswarn) .col{grid-row:2}.stage:not(.haswarn) #sts{grid-row:3}
 .msg{flex:1;display:flex;align-items:center;justify-content:center;color:var(--muted);text-align:center}
 .warn{display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:12px;color:#0F1418;font-weight:700;font-size:15px}
 .warn .mu{color:inherit;opacity:.8;font-weight:500}

@@ -1,6 +1,6 @@
 # Gemeinsames Aussehen der Wall-Panel-Karten
 
-Gilt für `ha-start2-card` (Vorlage), `ha-weather-card`, `ha-cam-card` und `ha-flights-card`; `ha-traffic-card` soll folgen.
+Gilt für alle Wall-Panel-Karten.
 
 - **Fläche:** fest 1280 × 1024 entworfen, als Ganzes per `transform: scale()` auf die verfügbare Fläche skaliert und mittig gesetzt. Kein Scrollen.
 - **Raster:** 16 px Rand, 12 px Abstand zwischen Karten, Kartenecken 12 px, innere Felder 8–10 px.
@@ -24,6 +24,14 @@ Gilt für `ha-start2-card` (Vorlage), `ha-weather-card`, `ha-cam-card` und `ha-f
 | `--ring` | #7C4DDB | #B49CFF | nur Klingel (Kamerakarte) |
 
 Knöpfe: 44–46 px hoch, Rand `--border`, Ecken 10 px. Ein Blau steht nur für Regen, Violett nur für die Klingel. Eine neue Bedeutung bekommt eine eigene Farbe, statt eine belegte zu teilen.
+
+**Umschalter:** Die aktive Auswahl ist überall mit `--text` gefüllt, die Schrift darauf ist `--card`.
+
+**Kopfzeile:** Zwei Bauarten sind erlaubt: A mit der Lage als Überschrift (112 px hoch) und B mit dem Thema als Überschrift (96 px hoch, Uhr rechts).
+
+## Personen
+
+Eine Person hat auf allen Karten dieselbe Farbe (`ha-cal-card`, `ha-weekend-card`, `ha-live-card`). Reihenfolge der Personen: #8A8FD6 (Violett), #B5915E (Braun), #6FA38C (Grün), #C98572 (Terrakotta). Schule ist #5E9FA6, KiTa #C2789A, Familie #8C939C.
 
 ## Flug-Karte: Farben je Art (ha-flights-card, ab 0.2.0)
 
