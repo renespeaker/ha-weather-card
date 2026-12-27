@@ -136,4 +136,5 @@ Die Luftdrucktendenz und die 7-Tage-Balken kommen aus der Langzeitstatistik von 
 npm test               # Tests der Rechenlogik
 npm run build          # erzeugt dist/ha-weather-card.js aus src/
 node test/preview.mjs  # Vorschaubilder in docs/ (braucht Playwright)
+node test/reopen.mjs   # prüft, dass das Radar beim Wiederkommen gefüllt ist (braucht Playwright)
 ```
