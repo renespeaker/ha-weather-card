@@ -6,7 +6,7 @@ import {
   stormInfo,
 } from './logic.js';
 
-const VERSION = '0.5.3';
+const VERSION = '0.5.4';
 const ARROWS = { N: '↑', NO: '↗', O: '→', SO: '↘', S: '↓', SW: '↙', W: '←', NW: '↖' };
 const OM_REFRESH_MS = 30 * 60000;
 const LVL_COLORS = ['var(--line)', '#8CCB6A', '#F2B544', '#E5533D'];
@@ -307,6 +307,11 @@ class HaWeatherCard extends HTMLElement {
       <div class="col"><div class="card rain60 rrow"><div class="rleft" id="min"></div><div class="r7" id="r7" hidden></div></div><div class="card grow" id="hrs"></div><div class="card days" id="dys"></div></div>
       <div class="tiles full" id="sts"></div>
     </div>`;
+    // Die Kachel ist jetzt leer: Merker vom letzten Aufbau verwerfen, sonst bleibt sie beim Wiederkommen leer
+    this._woKey = null;
+    this._cv = null;
+    this._showStorm = false;
+    this._stormOn = false;
     const $ = (id) => this.shadowRoot.getElementById(id);
     this._el = { stage: this.shadowRoot.querySelector('.stage'), warn: $('warn'), now: $('now'), min: $('min'), rttl: $('rttl'), rtabs: $('rtabs'), r7: $('r7'), pol: $('pol'), rbox: $('rbox'), ctl: $('ctl'), play: $('play'), sl: $('sl'), t0: $('t0'), t1: $('t1'), tc: $('tc'), hrs: $('hrs'), dys: $('dys'), sts: $('sts') };
     this._legend = `<span class="lg">${[[0.3, 'leicht'], [2, 'mäßig'], [6, 'stark'], [30, 'heftig']]
